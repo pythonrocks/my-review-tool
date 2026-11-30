@@ -7,6 +7,7 @@
   "steps": {
     "code_review": {"agent": "claude", "prompt_file": "", "model": ""},
     "security_review": {"agent": "claude", "prompt_file": "", "model": ""},
-    "risk_assessment": {"agent": "claude", "prompt_file": "", "model": ""}
+    "risk_assessment": {"agent": "claude", "prompt_file": "", "model": ""},
+    "reconciliation": {"agent": "claude", "prompt_file": "", "model": ""}
   }
 }

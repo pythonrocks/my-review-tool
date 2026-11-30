@@ -22,6 +22,7 @@ type config struct {
 		CodeReview     stepConfig `json:"code_review"`
 		SecurityReview stepConfig `json:"security_review"`
 		RiskAssessment stepConfig `json:"risk_assessment"`
+		Reconciliation stepConfig `json:"reconciliation"`
 	} `json:"steps"`
 	Skip []skipRule `json:"skip"`
 	// SkillsDir is the folder of skills the Claude agent may use, an absolute path after parseConfig; "" is off.
@@ -97,15 +98,25 @@ func defaultConfig() config {
 	cfg.Steps.CodeReview = stepConfig{Agent: "claude", Prompt: codeReviewPrompt}
 	cfg.Steps.SecurityReview = stepConfig{Agent: "claude", Prompt: securityReviewPrompt}
 	cfg.Steps.RiskAssessment = stepConfig{Agent: "claude", Prompt: riskPrompt}
+	cfg.Steps.Reconciliation = stepConfig{Agent: "claude", Prompt: reconciliationPrompt}
 	return cfg
 }
 
 // parseConfig validates data, the config file at path; readPrompt reads a prompt_file relative to path's dir.
 func parseConfig(path string, data []byte, readPrompt func(rel string) ([]byte, error)) (config, error) {
 	cfg := defaultConfig()
+	cfg.Steps.Reconciliation.Agent = "" // set below when the file leaves it out
 	var err error
 	if err := json.Unmarshal(data, &cfg); err != nil {
+		cfg.Steps.Reconciliation.Agent = "claude"
 		return cfg, fmt.Errorf("config %s: %w", path, err)
+	}
+	if s := &cfg.Steps; s.Reconciliation.Agent == "" {
+		// Follows the other steps when they share one agent, so a codex-only config stays codex-only.
+		s.Reconciliation.Agent = "claude"
+		if a := s.CodeReview.Agent; a == s.SecurityReview.Agent && a == s.RiskAssessment.Agent {
+			s.Reconciliation.Agent = a
+		}
 	}
 	if cfg.autoReviewMaxAge, err = time.ParseDuration(cfg.AutoReviewMaxAge); err != nil || cfg.autoReviewMaxAge < 0 {
 		return cfg, fmt.Errorf("config %s: auto_review_max_age must be a non-negative duration such as \"168h\", got %q", path, cfg.AutoReviewMaxAge)
@@ -142,7 +153,7 @@ func parseConfig(path string, data []byte, readPrompt func(rel string) ([]byte, 
 		r.re = re
 	}
 	for name, sc := range map[string]*stepConfig{"code_review": &cfg.Steps.CodeReview, "security_review": &cfg.Steps.SecurityReview,
-		"risk_assessment": &cfg.Steps.RiskAssessment} {
+		"risk_assessment": &cfg.Steps.RiskAssessment, "reconciliation": &cfg.Steps.Reconciliation} {
 		if sc.Agent != "claude" && sc.Agent != "codex" {
 			return cfg, fmt.Errorf("config %s: steps.%s.agent must be \"claude\" or \"codex\", got %q", path, name, sc.Agent)
 		}

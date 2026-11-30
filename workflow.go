@@ -28,6 +28,9 @@ type stepResult struct {
 	Findings []finding
 	Areas    []areaEntry       // risk assessment only
 	Points   []pointOfInterest // risk assessment only
+	// Reconciliation only: the groups (computed fields set by mergeGroups) and the ungrouped ids.
+	Groups    []mergeGroup
+	Unchanged []string
 	// Metrics, also set on error returns.
 	Usage            *agentUsage // nil when the agent produced no final report
 	ErrorKind        string      // of a failed run; runStep sets errTimeout and errCancelled
@@ -57,6 +60,7 @@ type workflow struct {
 	codeReview, securityReview step
 	riskAssessment             riskStep
 	stepTimeout                time.Duration
+	reconciliation             reconciliationStep // nil: not run
 }
 
 // agentRunner is runAgent; tests replace it. areas are the sensitive area names risk assessment may report;
@@ -95,9 +99,20 @@ func newWorkflow(cfg config, fetch func(ctx context.Context, repo string) (*poli
 		res, err := run(ctx, sc.Agent, input, ws.Dir, ws.Tmp, "risk-assessment", areaNames(ws.Policy.Areas), cfg.SkillsDir, sc.Model)
 		return withStepConfig(res, sc), err
 	}
+	recon := func(ctx context.Context, pr pullRequest, ws workspace, items []reconciliationItem) (stepResult, error) {
+		sc := ws.Policy.Reconciliation
+		input := reconciliationInput(sc.Prompt, pr, pr.HeadSHA, ws.Description, ws.Diff, items)
+		res, err := run(ctx, sc.Agent, input, ws.Dir, ws.Tmp, "reconciliation", nil, cfg.SkillsDir, sc.Model)
+		if err == nil {
+			if res.Groups, err = mergeGroups(items, res); err != nil {
+				res.ErrorKind = errBadOutput
+			}
+		}
+		return withStepConfig(res, sc), err
+	}
 	return workflow{pol, ghPrepare,
 		agentStep(run, func(p effectivePolicy) stepConfig { return p.CodeReview }, "code-review", cfg.SkillsDir),
-		agentStep(run, func(p effectivePolicy) stepConfig { return p.SecurityReview }, "security-review", cfg.SkillsDir), risk, stepTimeout}
+		agentStep(run, func(p effectivePolicy) stepConfig { return p.SecurityReview }, "security-review", cfg.SkillsDir), risk, stepTimeout, recon}
 }
 
 // runTimed runs f with its own timeout and returns the failure reason, if any.
@@ -127,7 +142,7 @@ func runStep(ctx context.Context, name string, s step, pr pullRequest, ws worksp
 		WallMs: time.Since(start).Milliseconds(), Status: statusDone, Usage: res.Usage}
 	switch {
 	case !failed:
-		m.Items = len(res.Findings) + len(res.Areas) + len(res.Points)
+		m.Items = len(res.Findings) + len(res.Areas) + len(res.Points) + len(res.Groups)
 		return res, m
 	case stepCtx.Err() == context.DeadlineExceeded: // stays set after runTimed's cancel
 		m.Status, m.ErrorKind = statusFailed, errTimeout
@@ -222,10 +237,27 @@ func runWorkflow(ctx context.Context, pr pullRequest, w workflow) jobStatus {
 	// Go path matches go first, so an area with paths is touched even if the agent misses it.
 	areas := append(pathMatches(pol.Areas, changedFiles(ws.Diff)), res.Areas...)
 	names := areaNames(pol.Areas)
-	m.FinishedAt = time.Now().UTC()
-	return jobStatus{Status: statusDone, Summary: summary, Findings: findings, HeadSHA: pr.HeadSHA, Metrics: m,
+	st := jobStatus{Status: statusDone, Summary: summary, Findings: findings, HeadSHA: pr.HeadSHA, Metrics: m,
 		Threshold: pol.Threshold, ThresholdSource: pol.ThresholdSource, SensitiveAreas: names, AreasSource: pol.AreasSource,
 		riskDecision: decideRisk(findings, areas, res.Points, pol.Threshold, names)}
+	// Reconciliation runs after the decision and never changes it; its failure leaves the items unmerged.
+	if items := reconciliationItems(st); w.reconciliation != nil && len(items) >= 2 {
+		rec := func(ctx context.Context, pr pullRequest, ws workspace) (stepResult, error) {
+			return w.reconciliation(ctx, pr, ws, items)
+		}
+		res, rm := runStep(ctx, "reconciliation", rec, pr, ws, w.stepTimeout)
+		m.Steps = append(m.Steps, rm)
+		switch rm.Status {
+		case statusDone:
+			st.Groups = res.Groups
+		case statusCancelled:
+			return fail("reconciliation", rm.Error)
+		default:
+			st.ReconciliationNote = fmt.Sprintf(reconciliationNote, rm.Error)
+		}
+	}
+	m.FinishedAt = time.Now().UTC()
+	return st
 }
 
 type jobStatus struct {
@@ -238,6 +270,9 @@ type jobStatus struct {
 	SensitiveAreas             []string // names
 	AreasSource                string
 	riskDecision               // of a done workflow
+	// Of a done workflow: the reconciliation step's groups, or why it failed.
+	Groups             []mergeGroup
+	ReconciliationNote string
 	// Outdated is set by the queue: a done or failed result for an older commit than the PR's current head.
 	Outdated bool
 	SkipRule int // the index of the matching skip rule of a skipped PR

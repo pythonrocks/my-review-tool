@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["groups", "unchanged"],
+  "properties": {
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["members", "file", "line", "title", "description", "suggested_comment"],
+        "properties": {
+          "members": {"type": "array", "minItems": 2, "items": {"type": "string"}, "description": "Ids of the grouped items, as listed in the input."},
+          "file": {"type": "string", "description": "The file of one of the members."},
+          "line": {"type": "integer", "description": "The line of that member."},
+          "title": {"type": "string", "description": "Short one-line title naming the issue, at most 80 characters."},
+          "description": {"type": "string"},
+          "suggested_comment": {"type": "string", "description": "One comment to the PR author that covers the whole group."}
+        }
+      }
+    },
+    "unchanged": {"type": "array", "items": {"type": "string"}, "description": "Ids of the items in no group."}
+  }
+}

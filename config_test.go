@@ -88,8 +88,23 @@ func TestLoadConfigStepsDefault(t *testing.T) {
 	want.CodeReview = stepConfig{Agent: "claude", Prompt: codeReviewPrompt}
 	want.SecurityReview = stepConfig{Agent: "claude", Prompt: securityReviewPrompt}
 	want.RiskAssessment = stepConfig{Agent: "claude", Prompt: riskPrompt}
+	want.Reconciliation = stepConfig{Agent: "claude", Prompt: reconciliationPrompt}
 	if cfg.Steps != want {
 		t.Errorf("steps = %+v, want claude with the built-in prompts", cfg.Steps)
+	}
+}
+
+func TestLoadConfigReconciliationAgentDefault(t *testing.T) {
+	for _, tc := range []struct{ name, steps, want string }{
+		{"codex-only", `"code_review": {"agent": "codex"}, "security_review": {"agent": "codex"}, "risk_assessment": {"agent": "codex"}`, "codex"},
+		{"mixed", `"code_review": {"agent": "codex"}`, "claude"},
+		{"explicit wins", `"code_review": {"agent": "codex"}, "security_review": {"agent": "codex"}, "risk_assessment": {"agent": "codex"}, "reconciliation": {"agent": "claude"}`, "claude"},
+		{"entry without agent", `"code_review": {"agent": "codex"}, "security_review": {"agent": "codex"}, "risk_assessment": {"agent": "codex"}, "reconciliation": {"model": "m"}`, "codex"},
+	} {
+		cfg, err := loadConfig(writeConfig(t, `{"steps": {`+tc.steps+`}}`))
+		if err != nil || cfg.Steps.Reconciliation.Agent != tc.want {
+			t.Errorf("%s: reconciliation agent = %q, %v; want %q", tc.name, cfg.Steps.Reconciliation.Agent, err, tc.want)
+		}
 	}
 }
 
@@ -131,6 +146,9 @@ func TestLoadConfigStepsErrors(t *testing.T) {
 		{`{"steps": {"code_review": {"model": "-x"}}}`, `steps.code_review.model must not start with "-" or contain whitespace or control characters, got "-x"`},
 		{`{"steps": {"security_review": {"model": "a b"}}}`, `steps.security_review.model must not start with "-" or contain whitespace or control characters, got "a b"`},
 		{`{"steps": {"risk_assessment": {"model": "a\u0007"}}}`, `steps.risk_assessment.model must not start with "-" or contain whitespace or control characters, got "a\a"`},
+		{`{"steps": {"reconciliation": {"agent": "gpt"}}}`, `steps.reconciliation.agent must be "claude" or "codex", got "gpt"`},
+		{`{"steps": {"reconciliation": {"prompt_file": "nope.md"}}}`, "steps.reconciliation.prompt_file: open "},
+		{`{"steps": {"reconciliation": {"model": "--x"}}}`, `steps.reconciliation.model must not start with "-" or contain whitespace or control characters, got "--x"`},
 		{`{"steps": {"code_review": {"model": 4}}}`, "json: cannot unmarshal number into Go struct field"},
 	}
 	for _, tt := range tests {

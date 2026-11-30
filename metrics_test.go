@@ -159,7 +159,7 @@ func TestRunWorkflowMetricsDone(t *testing.T) {
 		return workspace{Tmp: tmp, Diff: diff}, nil
 	}
 	before := time.Now().UTC()
-	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, prep, review, review, risk, time.Minute})
+	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, prep, review, review, risk, time.Minute, nil})
 	m := st.Metrics
 	if st.Status != statusDone || m == nil || m.DiffFiles != 1 || m.DiffBytes != len(diff) || m.StartedAt.Before(before) || m.FinishedAt.Before(m.StartedAt) {
 		t.Fatalf("metrics = %s", js(m))
@@ -189,7 +189,7 @@ func TestRunWorkflowMetricsFailedAndCancelledSibling(t *testing.T) {
 		<-ctx.Done()
 		return stepResult{Agent: "codex", PromptSHA: "q"}, ctx.Err()
 	}
-	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, okPrepare, fail, block, asRisk(neverStep(t)), time.Minute})
+	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, okPrepare, fail, block, asRisk(neverStep(t)), time.Minute, nil})
 	if st.Status != statusFailed || st.FailedStep != "code review" || st.Metrics == nil || len(st.Metrics.Steps) != 2 {
 		t.Fatalf("result = %+v, metrics %s", st, js(st.Metrics))
 	}
@@ -204,7 +204,7 @@ func TestRunWorkflowMetricsFailedAndCancelledSibling(t *testing.T) {
 	plain := func(context.Context, pullRequest, workspace) (stepResult, error) {
 		return stepResult{}, errors.New("boom")
 	}
-	st = runWorkflow(context.Background(), pr(1), workflow{noPolicy, okPrepare, okStep, okStep, asRisk(plain), time.Minute})
+	st = runWorkflow(context.Background(), pr(1), workflow{noPolicy, okPrepare, okStep, okStep, asRisk(plain), time.Minute, nil})
 	if s := st.Metrics.Steps[2]; len(st.Metrics.Steps) != 3 || s.Step != "risk assessment" || s.Status != statusFailed || s.ErrorKind != errOther {
 		t.Errorf("risk step = %s", js(st.Metrics.Steps))
 	}
@@ -215,7 +215,7 @@ func TestRunWorkflowMetricsTimeout(t *testing.T) {
 		<-ctx.Done()
 		return stepResult{}, ctx.Err()
 	}
-	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, okPrepare, okStep, block, asRisk(neverStep(t)), 10 * time.Millisecond})
+	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, okPrepare, okStep, block, asRisk(neverStep(t)), 10 * time.Millisecond, nil})
 	if s := st.Metrics.Steps[1]; s.Status != statusFailed || s.ErrorKind != errTimeout || s.Usage != nil || s.WallMs < 10 || s.Error != "timed out after 10ms" {
 		t.Errorf("timed out step = %s", js(s))
 	}
@@ -231,7 +231,7 @@ func TestRunWorkflowMetricsWholeRunCancelled(t *testing.T) {
 		<-ctx.Done()
 		return stepResult{}, ctx.Err()
 	}
-	st := runWorkflow(ctx, pr(1), workflow{noPolicy, okPrepare, block, block, asRisk(neverStep(t)), time.Minute})
+	st := runWorkflow(ctx, pr(1), workflow{noPolicy, okPrepare, block, block, asRisk(neverStep(t)), time.Minute, nil})
 	for _, s := range st.Metrics.Steps {
 		if s.Status != statusCancelled || s.ErrorKind != errCancelled {
 			t.Errorf("step = %s", js(s))
@@ -247,8 +247,8 @@ func TestRunWorkflowMetricsPolicyAndPrepareFailures(t *testing.T) {
 		return workspace{}, errors.New("too large")
 	}
 	for _, w := range []workflow{
-		{badPolicy, okPrepare, neverStep(t), neverStep(t), asRisk(neverStep(t)), time.Minute},
-		{noPolicy, badPrepare, neverStep(t), neverStep(t), asRisk(neverStep(t)), time.Minute},
+		{badPolicy, okPrepare, neverStep(t), neverStep(t), asRisk(neverStep(t)), time.Minute, nil},
+		{noPolicy, badPrepare, neverStep(t), neverStep(t), asRisk(neverStep(t)), time.Minute, nil},
 	} {
 		st := runWorkflow(context.Background(), pr(1), w)
 		if st.Status != statusFailed || st.Metrics == nil || st.Metrics.FinishedAt.IsZero() || !strings.Contains(js(st.Metrics), `"steps":[]`) {

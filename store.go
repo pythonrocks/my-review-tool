@@ -46,6 +46,9 @@ type savedResult struct {
 	ThresholdSource      string   `json:"threshold_source"`
 	SensitiveAreas       []string `json:"sensitive_areas"`
 	SensitiveAreasSource string   `json:"sensitive_areas_source"`
+	// The reconciliation step's groups, or why it failed; absent in files saved before it existed.
+	Groups             []mergeGroup `json:"groups,omitempty"`
+	ReconciliationNote string       `json:"reconciliation_note,omitempty"`
 	// The latest run's metrics; absent in files saved before metrics existed.
 	Metrics *reviewMetrics `json:"metrics,omitempty"`
 }
@@ -85,7 +88,7 @@ func (s resultStore) save(pr pullRequest, st jobStatus) {
 		Risk: st.Risk, Recommendation: st.Recommendation, Rationale: append([]string{}, st.Rationale...),
 		Points: append([]pointOfInterest{}, st.Points...), FinishedAt: time.Now().UTC().Format(time.RFC3339),
 		Threshold: st.Threshold, ThresholdSource: st.ThresholdSource, SensitiveAreas: append([]string{}, st.SensitiveAreas...),
-		SensitiveAreasSource: st.AreasSource, Metrics: st.Metrics}
+		SensitiveAreasSource: st.AreasSource, Groups: st.Groups, ReconciliationNote: st.ReconciliationNote, Metrics: st.Metrics}
 	for _, f := range st.Findings {
 		r.Findings = append(r.Findings, savedFinding{Step: f.Step, Severity: f.Severity, File: f.File, Line: f.Line, Description: f.Description,
 			Title: f.Title, SuggestedComment: f.SuggestedComment, Tags: f.Tags, PostedURL: f.PostedURL})
@@ -157,6 +160,7 @@ func (s resultStore) load(pr pullRequest) (jobStatus, bool) {
 	if r.Status == statusDone {
 		st.riskDecision = riskDecision{Recommendation: r.Recommendation, Risk: r.Risk, Rationale: r.Rationale, Points: r.Points}
 		st.Threshold, st.ThresholdSource, st.SensitiveAreas, st.AreasSource = r.Threshold, r.ThresholdSource, r.SensitiveAreas, r.SensitiveAreasSource
+		st.Groups, st.ReconciliationNote = r.Groups, r.ReconciliationNote
 	}
 	for _, f := range r.Findings {
 		st.Findings = append(st.Findings, taggedFinding{f.Step, finding{Severity: f.Severity, File: f.File, Line: f.Line, Description: f.Description,

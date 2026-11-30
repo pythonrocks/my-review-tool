@@ -58,7 +58,7 @@ type stepMetrics struct {
 	Status     string      `json:"status"`     // statusDone, statusFailed or statusCancelled
 	ErrorKind  string      `json:"error_kind"` // set only when failed or cancelled
 	Error      string      `json:"error"`      // the failure reason, at most maxReason characters
-	Items      int         `json:"items"`      // findings, or areas plus points for risk assessment
+	Items      int         `json:"items"`      // findings, areas plus points for risk assessment, groups for reconciliation
 	Usage      *agentUsage `json:"usage,omitempty"`
 	// RequestedModel is the model passed to the agent CLI; "" for codex's default. Usage.Models has what it used.
 	RequestedModel string `json:"requested_model,omitempty"`

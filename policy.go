@@ -50,6 +50,7 @@ type policy struct {
 		CodeReview     *policyStep `json:"code_review"`
 		SecurityReview *policyStep `json:"security_review"`
 		RiskAssessment *policyStep `json:"risk_assessment"`
+		Reconciliation *policyStep `json:"reconciliation"`
 	} `json:"steps"`
 }
 
@@ -61,6 +62,7 @@ type effectivePolicy struct {
 	CodeReview                 stepConfig
 	SecurityReview             stepConfig
 	RiskAssessment             stepConfig
+	Reconciliation             stepConfig
 }
 
 // parsePolicy decodes and validates .myreview.json bytes. The first problem found is the error.
@@ -108,7 +110,8 @@ func decodePolicy(data []byte) (*policy, string) {
 	for _, s := range []struct {
 		name string
 		step *policyStep
-	}{{"code_review", p.Steps.CodeReview}, {"security_review", p.Steps.SecurityReview}, {"risk_assessment", p.Steps.RiskAssessment}} {
+	}{{"code_review", p.Steps.CodeReview}, {"security_review", p.Steps.SecurityReview}, {"risk_assessment", p.Steps.RiskAssessment},
+		{"reconciliation", p.Steps.Reconciliation}} {
 		if s.step == nil {
 			continue
 		}
@@ -126,7 +129,7 @@ func decodePolicy(data []byte) (*policy, string) {
 var policyKeys = map[string][]string{
 	"":                  {"severity_threshold", "sensitive_areas", "steps"},
 	"sensitive_areas[]": {"name", "description", "paths"},
-	"steps":             {"code_review", "security_review", "risk_assessment"},
+	"steps":             {"code_review", "security_review", "risk_assessment", "reconciliation"},
 	"steps.*":           {"agent", "prompt"},
 }
 
@@ -255,7 +258,8 @@ func matchPattern(pat, file string) bool {
 // resolvePolicy applies p (nil: no policy file) over the defaults and cfg; each setting falls back on its own.
 func resolvePolicy(p *policy, cfg config) effectivePolicy {
 	e := effectivePolicy{Threshold: defaultThreshold, ThresholdSource: policySourceDefault, AreasSource: policySourceDefault,
-		CodeReview: cfg.Steps.CodeReview, SecurityReview: cfg.Steps.SecurityReview, RiskAssessment: cfg.Steps.RiskAssessment}
+		CodeReview: cfg.Steps.CodeReview, SecurityReview: cfg.Steps.SecurityReview, RiskAssessment: cfg.Steps.RiskAssessment,
+		Reconciliation: cfg.Steps.Reconciliation}
 	for _, name := range defaultSensitiveAreas {
 		e.Areas = append(e.Areas, sensitiveArea{Name: name})
 	}
@@ -271,7 +275,8 @@ func resolvePolicy(p *policy, cfg config) effectivePolicy {
 	for _, s := range []struct {
 		sc   *stepConfig
 		step *policyStep
-	}{{&e.CodeReview, p.Steps.CodeReview}, {&e.SecurityReview, p.Steps.SecurityReview}, {&e.RiskAssessment, p.Steps.RiskAssessment}} {
+	}{{&e.CodeReview, p.Steps.CodeReview}, {&e.SecurityReview, p.Steps.SecurityReview}, {&e.RiskAssessment, p.Steps.RiskAssessment},
+		{&e.Reconciliation, p.Steps.Reconciliation}} {
 		if s.step == nil {
 			continue
 		}

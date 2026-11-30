@@ -28,7 +28,7 @@ func TestAgentInput(t *testing.T) {
 }
 
 func TestEmbeddedPrompts(t *testing.T) {
-	for name, s := range map[string]string{"findings": findingsSchema, "code review": codeReviewSchema, "risk": riskSchema} {
+	for name, s := range map[string]string{"findings": findingsSchema, "code review": codeReviewSchema, "risk": riskSchema, "reconciliation": reconciliationSchema} {
 		var schema struct {
 			Required   []string
 			Properties map[string]any
