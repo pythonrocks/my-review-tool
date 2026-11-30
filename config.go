@@ -24,6 +24,8 @@ type config struct {
 		RiskAssessment stepConfig `json:"risk_assessment"`
 	} `json:"steps"`
 	Skip []skipRule `json:"skip"`
+	// SkillsDir is the folder of skills the Claude agent may use, an absolute path after parseConfig; "" is off.
+	SkillsDir string `json:"skills_dir"`
 }
 
 // skipRule skips pull requests whose label, title or author matches a regular expression; exactly one field is set.
@@ -154,5 +156,34 @@ func parseConfig(path string, data []byte, readPrompt func(rel string) ([]byte, 
 		}
 		sc.Prompt = string(prompt)
 	}
+	if cfg.SkillsDir != "" {
+		if cfg.SkillsDir, err = resolveSkillsDir(path, cfg.SkillsDir); err != nil {
+			return cfg, fmt.Errorf("config %s: skills_dir: %w", path, err)
+		}
+	}
 	return cfg, nil
+}
+
+// resolveSkillsDir expands a leading ~, resolves dir against the config file's directory and checks it is a directory.
+func resolveSkillsDir(path, dir string) (string, error) {
+	if dir == "~" || strings.HasPrefix(dir, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		dir = filepath.Join(home, dir[1:])
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(filepath.Dir(path), dir)
+	}
+	dir, err := filepath.Abs(dir) // path itself may be relative
+	if err != nil {
+		return "", err
+	}
+	if fi, err := os.Stat(dir); err != nil {
+		return "", err
+	} else if !fi.IsDir() {
+		return "", fmt.Errorf("%s is not a directory", dir)
+	}
+	return dir, nil
 }

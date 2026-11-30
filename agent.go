@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -179,7 +180,8 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 // tmp is the per-run temp dir; step is a filename-safe step name, so steps can share tmp.
 // The "code-review" step gets the schema with a summary, "risk-assessment" the risk schema and parser,
 // every other step the plain findings schema. areas are the sensitive area names risk assessment may report.
-func runAgent(ctx context.Context, agent, input, dir, tmp, step string, areas []string) (stepResult, error) {
+// skillsDir, when set, is copied into a per-step plugin under tmp so claude can use its skills.
+func runAgent(ctx context.Context, agent, input, dir, tmp, step string, areas []string, skillsDir string) (stepResult, error) {
 	withSummary := step == "code-review"
 	schema, schemaName, badOutput := findingsSchema, "findings.schema.json", formatError
 	parse := func(data []byte) (stepResult, error) { return parseFindings(data, dir, withSummary) }
@@ -196,8 +198,16 @@ func runAgent(ctx context.Context, agent, input, dir, tmp, step string, areas []
 	outFile := filepath.Join(tmp, step+".out.json")
 	switch agent {
 	case "claude":
-		args = []string{"-p", "--restricted", "--tools", "Read,Grep,Glob", "--strict-mcp-config", "--permission-prompts", "none",
-			"--output-format", "json", "--json-schema", schema}
+		tools, extra := "Read,Grep,Glob", []string(nil)
+		if skillsDir != "" {
+			plug := filepath.Join(tmp, step+".plugin")
+			if err := writeSkillsPlugin(plug, skillsDir); err != nil {
+				return fail(errOther, fmt.Errorf("skills_dir: %w", err))
+			}
+			tools, extra = "Read,Grep,Glob,Skill", []string{"--plugin-dir", plug, "--add-dir", filepath.Join(plug, "skills"), "--settings", skillsSettings}
+		}
+		args = append(append([]string{"-p", "--restricted", "--tools", tools, "--strict-mcp-config", "--permission-prompts", "none"}, extra...),
+			"--output-format", "json", "--json-schema", schema)
 	case "codex":
 		schemaFile := filepath.Join(tmp, schemaName)
 		if err := os.WriteFile(schemaFile, []byte(schema), 0o600); err != nil {
@@ -289,6 +299,26 @@ func runAgent(ctx context.Context, agent, input, dir, tmp, step string, areas []
 	}
 	res.Usage = u
 	return res, nil
+}
+
+// skillsSettings turns off the CLI's bundled skills and blocks plugin-authoring, the one that stays callable,
+// so only skills from skills_dir can be called.
+const skillsSettings = `{"disableBundledSkills":true,"permissions":{"deny":["Skill(plugin-authoring)"]}}`
+
+// writeSkillsPlugin makes plug a claude plugin whose skills are a copy of skillsDir. A copy, not a
+// symlink: claude refuses the first read through a symlink. Symlinks inside skillsDir are refused, so no
+// file outside it becomes readable.
+func writeSkillsPlugin(plug, skillsDir string) error {
+	if err := os.MkdirAll(filepath.Join(plug, ".claude-plugin"), 0o700); err != nil {
+		return err
+	}
+	manifest := `{"name":"myreview","version":"1.0.0","description":"Skills from myReview skills_dir"}`
+	if err := os.WriteFile(filepath.Join(plug, ".claude-plugin", "plugin.json"), []byte(manifest), 0o600); err != nil {
+		return err
+	}
+	// shortcut: no size cap on the skills copy, add one if a big tree is used
+	// struct{ fs.FS } hides ReadLink, so os.CopyFS fails on a symlink instead of recreating it.
+	return os.CopyFS(filepath.Join(plug, "skills"), struct{ fs.FS }{os.DirFS(skillsDir)})
 }
 
 // claudeUsage reads the metrics fields of claude's JSON envelope. It is lenient: a missing or

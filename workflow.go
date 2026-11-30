@@ -58,15 +58,16 @@ type workflow struct {
 	stepTimeout                time.Duration
 }
 
-// agentRunner is runAgent; tests replace it. areas are the sensitive area names risk assessment may report.
-type agentRunner func(ctx context.Context, agent, input, dir, tmp, step string, areas []string) (stepResult, error)
+// agentRunner is runAgent; tests replace it. areas are the sensitive area names risk assessment may report;
+// skillsDir is the config's skills_dir.
+type agentRunner func(ctx context.Context, agent, input, dir, tmp, step string, areas []string, skillsDir string) (stepResult, error)
 
 // agentStep is a review step that runs the agent with the prompt pick selects from the run's policy;
 // name is the filename-safe step name.
-func agentStep(run agentRunner, pick func(effectivePolicy) stepConfig, name string) step {
+func agentStep(run agentRunner, pick func(effectivePolicy) stepConfig, name, skillsDir string) step {
 	return func(ctx context.Context, pr pullRequest, ws workspace) (stepResult, error) {
 		sc := pick(ws.Policy)
-		res, err := run(ctx, sc.Agent, agentInput(sc.Prompt, pr, pr.HeadSHA, ws.Description, ws.Diff), ws.Dir, ws.Tmp, name, nil)
+		res, err := run(ctx, sc.Agent, agentInput(sc.Prompt, pr, pr.HeadSHA, ws.Description, ws.Diff), ws.Dir, ws.Tmp, name, nil, skillsDir)
 		return withStepConfig(res, sc), err
 	}
 }
@@ -89,12 +90,12 @@ func newWorkflow(cfg config, fetch func(ctx context.Context, repo string) (*poli
 	risk := func(ctx context.Context, pr pullRequest, ws workspace, findings []taggedFinding) (stepResult, error) {
 		sc := ws.Policy.RiskAssessment
 		input := riskInput(sc.Prompt, pr, pr.HeadSHA, ws.Description, ws.Diff, ws.Policy.Areas, findings)
-		res, err := run(ctx, sc.Agent, input, ws.Dir, ws.Tmp, "risk-assessment", areaNames(ws.Policy.Areas))
+		res, err := run(ctx, sc.Agent, input, ws.Dir, ws.Tmp, "risk-assessment", areaNames(ws.Policy.Areas), cfg.SkillsDir)
 		return withStepConfig(res, sc), err
 	}
 	return workflow{pol, ghPrepare,
-		agentStep(run, func(p effectivePolicy) stepConfig { return p.CodeReview }, "code-review"),
-		agentStep(run, func(p effectivePolicy) stepConfig { return p.SecurityReview }, "security-review"), risk, stepTimeout}
+		agentStep(run, func(p effectivePolicy) stepConfig { return p.CodeReview }, "code-review", cfg.SkillsDir),
+		agentStep(run, func(p effectivePolicy) stepConfig { return p.SecurityReview }, "security-review", cfg.SkillsDir), risk, stepTimeout}
 }
 
 // runTimed runs f with its own timeout and returns the failure reason, if any.

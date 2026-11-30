@@ -163,14 +163,19 @@ Anything else fails the step with `agent output is not in the risk assessment fo
   ```sh
   claude -p --restricted --tools Read,Grep,Glob --strict-mcp-config --permission-prompts none \
     --output-format json --json-schema '<schema>'
+  # Claude with skills_dir set:
+  claude -p --restricted --tools Read,Grep,Glob,Skill --strict-mcp-config --permission-prompts none \
+    --plugin-dir <tmp>/<step>.plugin --add-dir <tmp>/<step>.plugin/skills \
+    --settings '{"disableBundledSkills":true,"permissions":{"deny":["Skill(plugin-authoring)"]}}' \
+    --output-format json --json-schema '<schema>'
   codex exec --sandbox read-only --ephemeral --skip-git-repo-check --ignore-user-config --ignore-rules \
     -c shell_environment_policy.inherit=core -c project_doc_max_bytes=0 --color never -C <tmp>/src \
     --output-schema <tmp>/<schema file> -o <tmp>/<step>.out.json --json -
   ```
 
-  `<schema>` and `<schema file>` are the step's schema (see [Output format](#output-format)).
+  `<schema>` and `<schema file>` are the step's schema (see [Output format](#output-format)). With [`skills_dir`](configuration.md#skills) set, `<tmp>/<step>.plugin` is a plugin written for the step: a `.claude-plugin/plugin.json` named `myreview` and a copy of the skills folder in `skills/`.
 
-  Claude gets only the Read, Grep and Glob tools, confined to the checkout: no commands, no writes, no network, no MCP servers, and no user or project settings, so a PR cannot inject `.claude/settings.json` or hooks. Codex runs in its read-only sandbox (no writes, no network for commands) without your `config.toml` or rules, and without loading an `AGENTS.md` from the checkout as project instructions (`project_doc_max_bytes=0`), so a PR cannot steer it through that file. Permission-skipping or sandbox-bypass flags are never used.
+  Claude gets only the Read, Grep and Glob tools, confined to the checkout: no commands, no writes, no network, no MCP servers, and no user or project settings, so a PR cannot inject `.claude/settings.json` or hooks. With `skills_dir` set, Claude also gets the Skill tool, the CLI's bundled skills are turned off, and the copied skills folder is the only path outside the checkout it can read. Codex runs in its read-only sandbox (no writes, no network for commands) without your `config.toml` or rules, and without loading an `AGENTS.md` from the checkout as project instructions (`project_doc_max_bytes=0`), so a PR cannot steer it through that file. Permission-skipping or sandbox-bypass flags are never used.
 - **No GitHub credentials.** The agent's environment is myReview's without `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` and `GH_CONFIG_DIR`. myReview fetches the code with its own `gh` login; the checkout has no `.git`, remote or credentials.
 - **Temporary checkout.** The checkout lives in a `myreview-*` temp directory that is removed when the workflow ends (done, failed or cancelled). Symlinks and other links in the tarball are skipped, so nothing in the checkout points outside it.
 - **Process control.** Each agent runs in its own process group, killed on timeout, on Re-run and when the PR closes. Its stdout and stderr are capped at 1 MiB each, except codex's stdout: with `--json` it is a stream of JSONL events, read line by line, keeping only the token usage of `turn.completed` and the message of the last `turn.failed` or `error` event (a line over 64 KiB is discarded unparsed). Codex's final answer still comes from the `-o` file.

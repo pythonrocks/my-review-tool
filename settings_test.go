@@ -87,6 +87,7 @@ const handEdited = `{
     "auto_review_max_age": "24h",
     "skip": [{"label": "^wip$"}, {"author": "bot"}],
     "my_note": {"keep": [1, 2]},
+    "skills_dir": ".",
     "steps": {
         "code_review": {"agent": "codex", "prompt_file": "mine/cr.md", "x_extra": true},
         "security_review": {"agent": "claude", "prompt_file": ""},
@@ -111,7 +112,7 @@ func TestSaveRoundTripsHandEditedConfig(t *testing.T) {
 	if len(f.calls) != 0 {
 		t.Errorf("configured repos were checked with gh: %v", f.calls)
 	}
-	if cfg.Concurrency != 4 || cfg.Steps.CodeReview.Prompt != "my review prompt\r\nline 2\n" || len(cfg.Skip) != 2 || cfg.Skip[0].re == nil {
+	if cfg.Concurrency != 4 || cfg.Steps.CodeReview.Prompt != "my review prompt\r\nline 2\n" || len(cfg.Skip) != 2 || cfg.Skip[0].re == nil || cfg.SkillsDir != dir {
 		t.Errorf("returned config = %+v", cfg)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "prompts")); err == nil {

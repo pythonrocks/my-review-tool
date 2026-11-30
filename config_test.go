@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -216,5 +217,40 @@ func TestMatchSkip(t *testing.T) {
 	}
 	if got, i := matchSkip(nil, pullRequest{Title: "Bump"}); got != "" || i != -1 {
 		t.Errorf("no rules: got %q", got)
+	}
+}
+
+func TestLoadConfigSkillsDir(t *testing.T) {
+	path := writeConfig(t, `{}`)
+	cdir := filepath.Dir(path)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, d := range []string{filepath.Join(home, "x"), filepath.Join(cdir, "rel")} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(cdir, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for in, want := range map[string]string{`""`: "", `"~/x"`: filepath.Join(home, "x"), `"~"`: home, `"rel"`: filepath.Join(cdir, "rel"),
+		strconv.Quote(cdir): cdir} {
+		if err := os.WriteFile(path, []byte(`{"skills_dir": `+in+`}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if cfg, err := loadConfig(path); err != nil || cfg.SkillsDir != want {
+			t.Errorf("skills_dir %s: got %q, %v; want %q", in, cfg.SkillsDir, err, want)
+		}
+	}
+	for in, want := range map[string]string{
+		`"nope"`: "skills_dir: stat " + filepath.Join(cdir, "nope") + ": no such file or directory",
+		`"file"`: "skills_dir: " + filepath.Join(cdir, "file") + " is not a directory",
+	} {
+		if err := os.WriteFile(path, []byte(`{"skills_dir": `+in+`}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadConfig(path); err == nil || err.Error() != "config "+path+": "+want {
+			t.Errorf("skills_dir %s: err = %v, want %q", in, err, want)
+		}
 	}
 }

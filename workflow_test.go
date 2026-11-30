@@ -486,13 +486,15 @@ func TestNewWorkflowPassesStepConfig(t *testing.T) {
 	cfg.Steps.CodeReview = stepConfig{Agent: "claude", Prompt: "CODE PROMPT"}
 	cfg.Steps.SecurityReview = stepConfig{Agent: "codex", Prompt: "SEC PROMPT"}
 	cfg.Steps.RiskAssessment = stepConfig{Agent: "codex", Prompt: "RISK PROMPT"}
+	cfg.SkillsDir = "/skills"
 	type call struct {
 		agent, input, dir, tmp, step string
 		areas                        []string
+		skillsDir                    string
 	}
 	var got []call
-	run := func(_ context.Context, agent, input, dir, tmp, step string, areas []string) (stepResult, error) {
-		got = append(got, call{agent, input, dir, tmp, step, areas})
+	run := func(_ context.Context, agent, input, dir, tmp, step string, areas []string, skillsDir string) (stepResult, error) {
+		got = append(got, call{agent, input, dir, tmp, step, areas, skillsDir})
 		return stepResult{Summary: "S", Findings: []finding{{Severity: "Low", File: "a.go", Description: step, Line: 1}}}, nil
 	}
 	var fetched []string
@@ -516,9 +518,9 @@ func TestNewWorkflowPassesStepConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []call{
-		{"claude", agentInput("CODE PROMPT", pr, "abc", "DESC", "DIFF"), "/t/src", "/t", "code-review", nil},
-		{"codex", agentInput("SEC PROMPT", pr, "abc", "DESC", "DIFF"), "/t/src", "/t", "security-review", nil},
-		{"codex", riskInput("RISK PROMPT", pr, "abc", "DESC", "DIFF", pol.Areas, findings), "/t/src", "/t", "risk-assessment", defaultSensitiveAreas},
+		{"claude", agentInput("CODE PROMPT", pr, "abc", "DESC", "DIFF"), "/t/src", "/t", "code-review", nil, "/skills"},
+		{"codex", agentInput("SEC PROMPT", pr, "abc", "DESC", "DIFF"), "/t/src", "/t", "security-review", nil, "/skills"},
+		{"codex", riskInput("RISK PROMPT", pr, "abc", "DESC", "DIFF", pol.Areas, findings), "/t/src", "/t", "risk-assessment", defaultSensitiveAreas, "/skills"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("runner calls = %+v\nwant %+v", got, want)
@@ -553,7 +555,7 @@ func TestRunWorkflowAppliesPolicy(t *testing.T) {
 	cfg.Steps.RiskAssessment = stepConfig{Agent: "codex", Prompt: "RISK PROMPT"}
 	var mu sync.Mutex
 	got := map[string][3]string{} // step: agent, input, areas
-	run := func(_ context.Context, agent, input, _, _, step string, areas []string) (stepResult, error) {
+	run := func(_ context.Context, agent, input, _, _, step string, areas []string, _ string) (stepResult, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		got[step] = [3]string{agent, input, strings.Join(areas, ",")}
