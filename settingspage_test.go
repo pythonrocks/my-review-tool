@@ -40,6 +40,7 @@ func TestSettingsPageShowsHandEditedConfig(t *testing.T) {
 		`<input type="hidden" name="repo" value="a/b">`, `<input type="hidden" name="repo" value="c/d">`,
 		"Code review uses codex, Security review uses claude, Risk assessment uses claude",
 		"my &lt;review&gt; prompt", html.EscapeString(securityReviewPrompt)[:200], `name="prompt_risk_assessment"`,
+		`name="prompt_reconciliation"`, `hx-get="/settings/prompt-default?step=reconciliation"`, html.EscapeString(reconciliationPrompt)[:200],
 		`hx-get="/settings/status/gh" hx-trigger="load"`, `<h2 id="repos-h" tabindex="-1">`, `hx-get="/settings/status/codex" hx-trigger="load"`,
 		`hx-get="/settings/prompt-default?step=code_review"`, `<button id="save">Save</button>`, "need a restart")
 	// Mixed agents: each model field's placeholder and suggestions follow its own step's agent.
@@ -48,6 +49,8 @@ func TestSettingsPageShowsHandEditedConfig(t *testing.T) {
 		`id="model-code_review" name="model_code_review" value="gpt-5" placeholder="Codex default" autocomplete="off" spellcheck="false" aria-describedby="model-code_review-error models-hint">`,
 		`id="model-security_review" name="model_security_review" value="sonnet" placeholder="opus" list="claude-models" autocomplete`,
 		`id="model-risk_assessment" name="model_risk_assessment" value="" placeholder="opus" list="claude-models" autocomplete`,
+		`<label class="label" for="model-reconciliation">Reconciliation</label>`,
+		`id="model-reconciliation" name="model_reconciliation" value="" placeholder="opus" list="claude-models" autocomplete`,
 		`<p id="model-code_review-error" class="field-error"></p>`,
 		`<label class="label" for="skills-dir">Skills folder</label>`, `id="skills-dir" name="skills_dir" value="."`, `<p id="skills-dir-error" class="field-error"></p>`)
 	if strings.Contains(body, `aria-invalid`) {
@@ -210,10 +213,12 @@ func TestSettingsStatus(t *testing.T) {
 
 func TestSettingsPromptDefault(t *testing.T) {
 	h := newConfigHolder(defaultConfig(), "myreview.json")
-	rec := settingsReq(t, h, localReq(http.MethodGet, "/settings/prompt-default?step=risk_assessment", ""))
-	want := `<textarea id="prompt-risk_assessment" name="prompt_risk_assessment" rows="16" spellcheck="false">` + "\n" + html.EscapeString(riskPrompt) + "</textarea>"
-	if rec.Code != http.StatusOK || rec.Body.String() != want {
-		t.Errorf("status %d, body %q", rec.Code, rec.Body)
+	for step, prompt := range map[string]string{"risk_assessment": riskPrompt, "reconciliation": reconciliationPrompt} {
+		rec := settingsReq(t, h, localReq(http.MethodGet, "/settings/prompt-default?step="+step, ""))
+		want := `<textarea id="prompt-` + step + `" name="prompt_` + step + `" rows="16" spellcheck="false">` + "\n" + html.EscapeString(prompt) + "</textarea>"
+		if rec.Code != http.StatusOK || rec.Body.String() != want {
+			t.Errorf("%s: status %d, body %q", step, rec.Code, rec.Body)
+		}
 	}
 	for _, step := range []string{"", "nope", "code-review"} {
 		if rec := settingsReq(t, h, localReq(http.MethodGet, "/settings/prompt-default?step="+step, "")); rec.Code != http.StatusBadRequest {

@@ -84,6 +84,7 @@
 {{end}}</section>
 <p class="policy muted">Severity threshold {{.Review.Threshold}} ({{.Review.ThresholdSource}}) · Sensitive areas: {{with .Review.SensitiveAreas}}{{join . ", "}}{{else}}none{{end}} ({{.Review.AreasSource}})</p>
 {{template "run-metrics" .Review.Metrics}}{{with .ThreadsHead}}<p class="alert alert-info"><span>GitHub discussions are shown when the review is of the current head (<code class="sha">{{short .}}</code>).</span></p>
+{{end}}{{with .Review.ReconciliationNote}}<p class="muted">{{.}}</p>
 {{end}}{{if not .Items}}<p>Nothing to check: no findings and no points of interest.</p>
 {{end}}{{if or .Items .Comments}}<section class="panel flush">
 <h2 class="visually-hidden">What to check</h2>
@@ -116,8 +117,12 @@
 </div>
 {{end}}{{end}}
 {{define "point-body"}}<div class="point-body">
-<div class="point-tools">{{with .Finding.Step}}<span class="muted">{{recLabel .}}</span>{{end}}<span class="tip"><button type="button" class="tip-btn" aria-label="Issue description" aria-describedby="tip-i-{{.ID}}">ⓘ</button><span role="tooltip" tabindex="0" id="tip-i-{{.ID}}">{{.Text}}</span></span>{{if not .Draft.PostedURL}}<span class="tip"><button type="button" class="tip-btn" data-restore="ta-{{.ID}}" aria-label="Restore the AI reviewer's comment" aria-describedby="tip-r-{{.ID}}">↺</button><span role="tooltip" tabindex="0" id="tip-r-{{.ID}}">{{.Comment}}</span></span>{{end}}</div>
-{{if .Excerpt}}<div class="excerpt" hx-get="/pr/{{.Report.Repo}}/{{.Report.Number}}/points/{{.ID}}/excerpt" hx-trigger="load" hx-target="this" hx-swap="outerHTML"></div>
+<div class="point-tools">{{with .Group}}<span class="muted">{{join .Steps ", "}}</span>{{else}}{{with .Finding.Step}}<span class="muted">{{recLabel .}}</span>{{end}}{{end}}<span class="tip"><button type="button" class="tip-btn" aria-label="Issue description" aria-describedby="tip-i-{{.ID}}">ⓘ</button><span role="tooltip" tabindex="0" id="tip-i-{{.ID}}">{{.Text}}</span></span>{{if not .Draft.PostedURL}}<span class="tip"><button type="button" class="tip-btn" data-restore="ta-{{.ID}}" aria-label="Restore the AI reviewer's comment" aria-describedby="tip-r-{{.ID}}">↺</button><span role="tooltip" tabindex="0" id="tip-r-{{.ID}}">{{.Comment}}</span></span>{{end}}</div>
+{{with .Group}}{{with .Locations}}<p class="muted">Also at: {{range $i, $l := .}}{{if $i}}, {{end}}{{$l.File}}{{if $l.Line}}:{{$l.Line}}{{end}}{{end}}</p>
+{{end}}{{end}}{{with .Merged}}<details class="merged"><summary>Merged from {{len .}} items</summary><ul>
+{{range .}}<li><span class="muted">{{recLabel (or .Finding.Step "risk assessment")}}</span> {{with .Finding.Severity}}<span class="badge sev-{{lower .}}">{{.}}</span>{{else}}<span class="badge plain kind-point">Point</span>{{end}} <span class="loc">{{.File}}{{if .Line}}:{{.Line}}{{end}}</span> <strong>{{.Title}}</strong><p>{{.Text}}</p></li>
+{{end}}</ul></details>
+{{end}}{{if .Excerpt}}<div class="excerpt" hx-get="/pr/{{.Report.Repo}}/{{.Report.Number}}/points/{{.ID}}/excerpt" hx-trigger="load" hx-target="this" hx-swap="outerHTML"></div>
 {{end}}{{template "threads" .Threads}}<div class="point-links"><a href="/pr/{{.Report.Repo}}/{{.Report.Number}}?view=diff&point={{.ID}}#d-{{.ID}}">Open in diff →</a><a class="loc" href="https://github.com/{{.Report.Repo}}/blob/{{.Report.SHA}}/{{pathEscape .File}}{{if .Line}}#L{{.Line}}{{end}}">{{.File}}{{if .Line}}:{{.Line}}{{end}}</a>{{if or .Prev .Next}}<span class="sep"></span>{{end}}{{with .Prev}}<a class="point-nav" href="#{{$.Anchor}}{{.}}">← Previous</a>{{end}}{{with .Next}}<a class="point-nav" href="#{{$.Anchor}}{{.}}">Next →</a>{{end}}</div>
 {{template "editor" .}}
 </div>{{end}}

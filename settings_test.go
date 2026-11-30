@@ -137,7 +137,8 @@ func TestSavePromptRules(t *testing.T) {
 	in := unchanged(h.get())
 	in.CodeReview = "edited\r\ncode review"        // edited: written to prompts/code-review.md
 	in.RiskAssessment = "\n" + riskPrompt + "\n\n" // the built-in: prompt_file emptied
-	cfg, err := h.save(context.Background(), in)   // security review unchanged: its path is kept
+	in.Reconciliation = "edited reconciliation"
+	cfg, err := h.save(context.Background(), in) // security review unchanged: its path is kept
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +148,7 @@ func TestSavePromptRules(t *testing.T) {
 		}
 	}
 	json.Unmarshal([]byte(readFile(t, path)), &saved)
-	for step, want := range map[string]string{"code_review": "prompts/code-review.md", "security_review": "sec.md", "risk_assessment": ""} {
+	for step, want := range map[string]string{"code_review": "prompts/code-review.md", "security_review": "sec.md", "risk_assessment": "", "reconciliation": "prompts/reconciliation.md"} {
 		if got := saved.Steps[step].PromptFile; got != want {
 			t.Errorf("%s prompt_file = %q, want %q", step, got, want)
 		}
@@ -161,6 +162,9 @@ func TestSavePromptRules(t *testing.T) {
 	}
 	if m := mode(t, filepath.Dir(prompt)); m != 0700 {
 		t.Errorf("prompts dir mode = %v, want 0700", m)
+	}
+	if got := readFile(t, filepath.Join(dir, "prompts", "reconciliation.md")); got != "edited reconciliation" || cfg.Steps.Reconciliation.Prompt != got {
+		t.Errorf("reconciliation prompt file %q, config %q", got, cfg.Steps.Reconciliation.Prompt)
 	}
 	if cfg.Steps.CodeReview.Prompt != "edited\ncode review" || cfg.Steps.SecurityReview.Prompt != "custom security" || cfg.Steps.RiskAssessment.Prompt != riskPrompt {
 		t.Errorf("returned prompts = %q, %q, %q", cfg.Steps.CodeReview.Prompt, cfg.Steps.SecurityReview.Prompt, cfg.Steps.RiskAssessment.Prompt)
@@ -592,6 +596,7 @@ func TestSaveSkillsDirAndModels(t *testing.T) {
 	h.onApply = func(c config) { applied = c }
 	in := unchanged(h.get())
 	in.SkillsDir, in.CodeReviewModel, in.SecurityReviewModel, in.RiskAssessmentModel = " skills ", "sonnet ", "haiku", "claude-opus-5-5"
+	in.ReconciliationModel = "sonnet"
 	if _, err := h.saveAndApply(context.Background(), in); err != nil {
 		t.Fatal(err)
 	}
@@ -605,12 +610,12 @@ func TestSaveSkillsDirAndModels(t *testing.T) {
 	if saved.SkillsDir != "skills" || saved.Concurrency != 3 || len(saved.Skip) != 1 || saved.Steps["code_review"]["x_extra"] != 1.0 {
 		t.Errorf("saved %+v", saved)
 	}
-	for step, want := range map[string]string{"code_review": "sonnet", "security_review": "haiku", "risk_assessment": "claude-opus-5-5"} {
+	for step, want := range map[string]string{"code_review": "sonnet", "security_review": "haiku", "risk_assessment": "claude-opus-5-5", "reconciliation": "sonnet"} {
 		if got := saved.Steps[step]["model"]; got != want {
 			t.Errorf("%s model = %v, want %q", step, got, want)
 		}
 	}
-	if applied.SkillsDir != filepath.Join(dir, "skills") || applied.skillsDirRaw != "skills" || applied.Steps.SecurityReview.Model != "haiku" || h.get().SkillsDir != applied.SkillsDir {
+	if applied.SkillsDir != filepath.Join(dir, "skills") || applied.skillsDirRaw != "skills" || applied.Steps.SecurityReview.Model != "haiku" || applied.Steps.Reconciliation.Model != "sonnet" || h.get().SkillsDir != applied.SkillsDir {
 		t.Errorf("applied SkillsDir %q (raw %q), models %+v", applied.SkillsDir, applied.skillsDirRaw, applied.Steps)
 	}
 
