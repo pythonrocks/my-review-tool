@@ -54,6 +54,10 @@ Statuses: `queued` (waiting for a slot), `running`, `done: <N> critical, <N> hig
 
 Re-run: on a `queued` PR it changes nothing (the PR keeps its place); on a `running` PR it cancels the current run and queues a fresh one at the back; on a `done`, `failed` or `on demand` PR it queues a fresh run at the back. A PR never has more than one live run.
 
+### Dashboard order
+
+PRs requesting your review come first, ready PRs before drafts, then human review required (High risk first), failed, automated review is sufficient, waiting for a first review, on demand and skipped; the oldest PR comes first inside each group. A row moves only when something shown in it changes for good: the ⭐, `draft`, a new review result, skipped or on demand. Starting or rerunning a review does not move it: while a review reruns, the row stays in place with a `queued` or `running` badge and no risk meter, and moves only if the new result differs.
+
 ### New commits and drafts
 
 A done or failed result is **outdated** when it was produced for an older commit than the PR's current head (as of the latest poll). An empty head from GitHub never makes a result outdated. When the queue sees a new head commit:

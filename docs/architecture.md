@@ -37,15 +37,14 @@ Endpoints, output format, saved results, safety, release and tests. For the prod
   The Org, Repository and Author choices are the distinct values of every PR on the dashboard, sorted case-insensitively. Filters combine with AND; the values of `risk` and of `rec` combine with OR. Rows keep the dashboard order. Other parameters are ignored, only the first `org`, `repo` and `author` value is used, an empty value means no filter, and for `mine`, `hideskipped` and `hideapproved` any value other than `1` means off. A value that is unknown or no longer on the dashboard (for example `risk=bogus` or a repository whose last PR merged) matches nothing, never an error; an unknown `org`, `repo` or `author` value is shown as an extra selected choice. Risk and Recommendation match only a done review (current or outdated) with that value, so they hide queued, running, failed, skipped and not yet queued PRs. Hide skipped hides PRs whose review is `skipped`. Hide approved by me hides PRs the `gh` login approved on the current head (an approval of an older commit does not hide the PR); until the login is known it hides nothing.
 
   Dashboard order: PRs requesting your review come first; each part is then ordered as below. Every ready PR comes before every draft, and each of the two is ordered by group:
-  1. human review required (a done, current review), High risk before Medium;
-  2. failed (a current failed review);
-  3. automated review is sufficient (a done, current review);
-  4. waiting for a review: queued, running, not yet known to the queue, and ready PRs with an outdated result (they are queued again after the quiet period);
-  5. drafts with an outdated result, waiting for Re-run;
-  6. on demand: older than `auto_review_max_age` with no saved result, waiting for Review;
-  7. skipped by a [skip rule](configuration.md#skip-rules).
+  1. human review required (a done review), High risk before Medium;
+  2. failed;
+  3. automated review is sufficient (a done review);
+  4. waiting for its first review: queued, running or not yet known to the queue, with no finished review in this session;
+  5. on demand: older than `auto_review_max_age` with no saved result, waiting for Review;
+  6. skipped by a [skip rule](configuration.md#skip-rules).
 
-  Inside a group the oldest PR (by creation time) comes first, then repository and number. Rows move between refreshes as reviews finish.
+  A PR whose done or failed result is outdated, or that is queued or running again (after a new commit or a Re-run), keeps the group and risk of its last finished result until the new review finishes (the queue carries them in memory; they are not shown, filtered on or saved, so after a restart a PR queued for a rerun starts as waiting). Inside a group the oldest PR (by creation time) comes first, then repository and number. A row moves only when something shown in it changes for good: the ⭐, `draft`, a new review result, skipped or on demand. Starting or rerunning a review does not move it; while it reruns the row stays in place with a `queued` or `running` badge and no risk meter.
 - `GET /?mine=1` — the same page showing only the pull requests requesting your review, in the same order (the Requested filter above). Any other `mine` value means no filter.
 - `GET /myreview.css` — the pages' stylesheet, embedded from `static/myreview.css` (dark by default, light when the browser prefers it). The pages load nothing else from other sites. JavaScript is limited to htmx, served locally from `/static/htmx.min.js`, the dashboard's small `/static/dashboard.js`, the details page's `/static/details.js` and the Settings page's `/static/settings.js`; the pages have no inline scripts or styles.
 - `GET /static/htmx.min.js` — [htmx](https://htmx.org) 2.0.x, vendored as `static/htmx.min.js` and embedded in the binary, so it works offline and never loads from a CDN. `static/htmx.md` records its version, source URL, SHA-256 and license (0BSD). Both the dashboard and the details page load it (with `allowEval` off).
