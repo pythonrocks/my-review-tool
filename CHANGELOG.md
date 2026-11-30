@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.2.0](https://github.com/pythonrocks/my-review-tool/compare/v1.1.0...v1.2.0) (2026-11-30)
+
+
+### Features
+
+* choose the model per review step, Claude defaults to opus ([#11](https://github.com/pythonrocks/my-review-tool/issues/11)) ([2c0fc0d](https://github.com/pythonrocks/my-review-tool/commit/2c0fc0d9b7e5a8f12e6fb6b489ee913a2e034acf))
+* optional skills_dir so review prompts can use skills ([#9](https://github.com/pythonrocks/my-review-tool/issues/9)) ([47fef9b](https://github.com/pythonrocks/my-review-tool/commit/47fef9b25e4577bcf3fc25e46592e7168fbd905b))
+* reconciliation step that merges duplicate and related review items ([#14](https://github.com/pythonrocks/my-review-tool/issues/14)) ([08940fa](https://github.com/pythonrocks/my-review-tool/commit/08940fab94d2e2910d7e7bccffe144772a827675))
+* set the skills folder and the model per step on the Settings page ([#12](https://github.com/pythonrocks/my-review-tool/issues/12)) ([20043ce](https://github.com/pythonrocks/my-review-tool/commit/20043cefbe6b69c107cff2c3d9875c7096f9c401))
+* show merged review items as one row with its originals ([#15](https://github.com/pythonrocks/my-review-tool/issues/15)) ([ee720b8](https://github.com/pythonrocks/my-review-tool/commit/ee720b85773a44d593b4d788e1d3b4abb20da51f))
+
+
+### Bug Fixes
+
+* keep a PR's list position while its review reruns ([#16](https://github.com/pythonrocks/my-review-tool/issues/16)) ([e361ded](https://github.com/pythonrocks/my-review-tool/commit/e361ded26ca149662f591382051e9fb58e8b7154))
+* kill processes forked into the agent's process group during cancel ([#13](https://github.com/pythonrocks/my-review-tool/issues/13)) ([3d5b537](https://github.com/pythonrocks/my-review-tool/commit/3d5b5379865fc0580fe4529fd2f39c4a2b1e81cf))
+
 ## [1.1.0](https://github.com/pythonrocks/my-review-tool/compare/v1.0.1...v1.1.0) (2026-11-24)
 
 
