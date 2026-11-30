@@ -877,7 +877,8 @@ func TestIndexOrder(t *testing.T) {
 	auto := jobStatus{Status: statusDone, riskDecision: riskDecision{Recommendation: recAutomated, Risk: "Low"}}
 	failed := jobStatus{Status: statusFailed, FailedStep: "prepare", Reason: "x"}
 	outdated := jobStatus{Status: statusDone, Outdated: true, riskDecision: riskDecision{Recommendation: recHuman, Risk: "High"}}
-	none := jobStatus{} // not known to the queue
+	rerun := func(last jobStatus) jobStatus { return jobStatus{Status: statusQueued, last: &last} } // ranked as its last result
+	none := jobStatus{}                                                                             // not known to the queue
 	skipped := jobStatus{Status: statusSkipped, Reason: "title matches rule skip[0] x"}
 	onDemand := jobStatus{Status: statusOnDemand, Reason: "created more than 168h0m0s ago"}
 	// listed in the expected order; "a/b" and "c/d" PRs with the same age test the repo/number tie-break
@@ -893,24 +894,26 @@ func TestIndexOrder(t *testing.T) {
 		{"a/b", 17, false, 6, human("High"), true}, // younger after older inside the requested part
 		{"a/b", 18, false, 1, failed, true},        // a later group, still above every non-requested PR
 		{"a/b", 19, true, 1, human("High"), true},  // a requested draft, still above every non-requested PR
+		{"a/b", 6, false, 2, outdated, false},      // an outdated result keeps its place
 		{"a/b", 13, false, 5, human("High"), false},
 		{"c/d", 1, false, 5, human("High"), false},
 		{"a/b", 3, false, 9, human("High"), false},
 		{"a/b", 1, false, 1, human("Medium"), false}, // older, but Medium after High
+		{"a/b", 22, false, 2, rerun(human("Medium")), false},
 		{"a/b", 2, false, 2, failed, false},
+		{"a/b", 23, false, 3, rerun(failed), false},
 		{"a/b", 4, false, 1, auto, false},
 		{"a/b", 5, false, 1, jobStatus{Status: statusQueued}, false},
-		{"a/b", 6, false, 2, outdated, false}, // outdated ready waits for a review
 		{"a/b", 7, false, 3, jobStatus{Status: statusRunning}, false},
 		{"a/b", 8, false, 3, none, false},
 		{"c/d", 2, false, 3, none, false},
-		{"a/b", 20, false, 1, onDemand, false},    // on demand just above skipped
-		{"a/b", 15, false, 1, skipped, false},     // skipped last in its section
-		{"a/b", 9, true, 4, human("High"), false}, // drafts last, by the same groups
+		{"a/b", 20, false, 1, onDemand, false}, // on demand just above skipped
+		{"a/b", 15, false, 1, skipped, false},  // skipped last in its section
+		{"a/b", 12, true, 1, outdated, false},  // drafts last, by the same groups
+		{"a/b", 9, true, 4, human("High"), false},
 		{"a/b", 10, true, 1, failed, false},
 		{"a/b", 11, true, 1, none, false},
-		{"a/b", 12, true, 1, outdated, false},
-		{"a/b", 21, true, 1, onDemand, false}, // after an outdated draft
+		{"a/b", 21, true, 1, onDemand, false},
 		{"a/b", 14, true, 1, skipped, false},
 	}
 	byRepo := map[string][]pullRequest{}

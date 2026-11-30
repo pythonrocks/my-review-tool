@@ -275,6 +275,9 @@ type jobStatus struct {
 	ReconciliationNote string
 	// Outdated is set by the queue: a done or failed result for an older commit than the PR's current head.
 	Outdated bool
+	// last is set by enqueue: the status, recommendation and risk of the PR's last finished (done or failed) result,
+	// so a queued or running PR keeps its dashboard place. Unexported, so it is never saved.
+	last     *jobStatus
 	SkipRule int // the index of the matching skip rule of a skipped PR
 	// Metrics of a done or failed workflow; nil for one saved before metrics existed.
 	// runWorkflow fills the run, the queue sets RunID, QueuedAt and Attempt.
@@ -470,8 +473,17 @@ func (q *reviewQueue) enqueue(key string, pr pullRequest) {
 	if prev := q.jobs[key]; prev != nil && prev.HeadSHA == pr.HeadSHA {
 		attempt = prev.attempt + 1
 	}
+	var last *jobStatus
+	if prev := q.jobs[key]; prev != nil {
+		switch prev.Status {
+		case statusDone, statusFailed:
+			last = &jobStatus{Status: prev.Status, riskDecision: riskDecision{Recommendation: prev.Recommendation, Risk: prev.Risk}}
+		case statusQueued, statusRunning:
+			last = prev.last
+		}
+	}
 	now := q.now()
-	q.jobs[key] = &job{pr: pr, jobStatus: jobStatus{Status: statusQueued, HeadSHA: pr.HeadSHA}, seenAt: now, queuedAt: now, attempt: attempt}
+	q.jobs[key] = &job{pr: pr, jobStatus: jobStatus{Status: statusQueued, HeadSHA: pr.HeadSHA, last: last}, seenAt: now, queuedAt: now, attempt: attempt}
 	q.store.remove(key) // a queued or running job has no file, so it is queued again after a restart
 	q.fifo = append(q.fifo, key)
 }

@@ -671,9 +671,19 @@ var errUnchanged = errors.New("unchanged")
 // maxLineComments is the most line comments (c<n> drafts) a PR's pending review keeps.
 const maxLineComments = 200
 
+// rankedAs is the status that orders a PR: while it is queued or running again, its last finished result.
+func rankedAs(st jobStatus) jobStatus {
+	if st.last != nil {
+		return *st.last
+	}
+	return st
+}
+
 // rowGroup is a PR's dashboard group: 1 human review required, 2 failed, 3 automated review is sufficient,
-// 4 waiting for a review (queued, running, unknown, or outdated on a ready PR), 5 outdated on a draft, 6 on demand, 7 skipped.
-func rowGroup(pr pullRequest, st jobStatus, known bool) int {
+// 4 waiting for its first review (queued, running or unknown), 6 on demand, 7 skipped.
+// An outdated, queued or running PR keeps the group of its last finished result (rankedAs).
+func rowGroup(st jobStatus, known bool) int {
+	st = rankedAs(st)
 	switch {
 	case !known:
 		return 4
@@ -681,10 +691,6 @@ func rowGroup(pr pullRequest, st jobStatus, known bool) int {
 		return 7
 	case st.Status == statusOnDemand:
 		return 6
-	case st.Outdated && pr.Draft:
-		return 5
-	case st.Outdated:
-		return 4
 	case st.Status == statusDone && st.Recommendation == recHuman:
 		return 1
 	case st.Status == statusFailed:
@@ -696,6 +702,7 @@ func rowGroup(pr pullRequest, st jobStatus, known bool) int {
 }
 
 // compareRows orders the dashboard: review requested first, then ready before draft, group, risk (group 1 only), oldest first, repository, number.
+// Group and risk come from rankedAs, so starting or rerunning a review does not move a PR.
 func compareRows(review map[string]jobStatus) func(a, b pullRequest) int {
 	key := func(pr pullRequest) (req, draft, group, risk int) {
 		st, known := review[prKey(pr)]
@@ -705,8 +712,8 @@ func compareRows(review map[string]jobStatus) func(a, b pullRequest) int {
 		if pr.Draft {
 			draft = 1
 		}
-		if group = rowGroup(pr, st, known); group == 1 {
-			risk = severityRank[st.Risk]
+		if group = rowGroup(st, known); group == 1 {
+			risk = severityRank[rankedAs(st).Risk]
 		}
 		return
 	}
