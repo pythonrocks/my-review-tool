@@ -336,7 +336,7 @@ func TestRunAgentKillsProcessGroup(t *testing.T) {
 		{"cancel", 0, context.Canceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := fakeAgent(t, "claude", `sleep 30 & echo $! > $rec/child.tmp; mv $rec/child.tmp $rec/child; sleep 30`)
+			rec := fakeAgent(t, "claude", `echo $$ > $rec/pid; sleep 30 & echo $! > $rec/child.tmp; mv $rec/child.tmp $rec/child; sleep 30`)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if tc.timeout > 0 {
@@ -362,10 +362,20 @@ func TestRunAgentKillsProcessGroup(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			pgid, err := strconv.Atoi(strings.TrimSpace(readFile(t, rec+"/pid")))
+			if err != nil {
+				t.Fatal(err)
+			}
 			for deadline := time.Now().Add(3 * time.Second); syscall.Kill(child, 0) == nil; time.Sleep(20 * time.Millisecond) {
 				if time.Now().After(deadline) {
 					syscall.Kill(child, syscall.SIGKILL)
 					t.Fatal("child process survived")
+				}
+			}
+			for deadline := time.Now().Add(3 * time.Second); syscall.Kill(-pgid, 0) != syscall.ESRCH; time.Sleep(20 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					syscall.Kill(-pgid, syscall.SIGKILL)
+					t.Fatal("a process in the agent's process group survived")
 				}
 			}
 		})
