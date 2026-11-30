@@ -136,11 +136,22 @@ type settingsInput struct {
 	Repos                                      []string
 	Agent                                      string
 	CodeReview, SecurityReview, RiskAssessment string // the prompts
+	SkillsDir                                  string // as typed: "" is off, ~ and relative paths are resolved when loading
+	CodeReviewModel, SecurityReviewModel       string // "": the agent's default
+	RiskAssessmentModel                        string
 }
+
+// fieldError is a save error about one form field ("skills_dir" or "model_<step>"), shown next to that field.
+type fieldError struct {
+	Field string
+	Err   error
+}
+
+func (e fieldError) Error() string { return e.Err.Error() }
 
 // save validates in, then writes the changed prompt files and the config, each through a temp file and a
 // rename, and returns the new config. Nothing is written unless everything, the resulting config included,
-// is valid. Keys other than repositories and the steps' agent and prompt_file are kept as they are.
+// is valid. Keys other than repositories, skills_dir and the steps' agent, prompt_file and model are kept as they are.
 // The caller holds saveMu (saveAndApply).
 func (h *configHolder) save(ctx context.Context, in settingsInput) (config, error) {
 	cur, path := h.get(), h.path
@@ -170,18 +181,28 @@ func (h *configHolder) save(ctx context.Context, in settingsInput) (config, erro
 	if in.Agent != "" && in.Agent != "claude" && in.Agent != "codex" {
 		return config{}, fmt.Errorf("agent must be \"claude\" or \"codex\", got %q", in.Agent)
 	}
+	skillsDir := strings.TrimSpace(in.SkillsDir)
+	if skillsDir != "" {
+		if _, err := resolveSkillsDir(path, skillsDir); err != nil {
+			return config{}, fieldError{"skills_dir", fmt.Errorf("skills_dir: %w", err)}
+		}
+	}
 	steps := []struct {
-		key, file, text, builtin string
-		cur                      stepConfig
-		promptFile               string
+		key, file, text, builtin, model string
+		cur                             stepConfig
+		promptFile                      string
 	}{
-		{key: "code_review", file: "code-review", text: in.CodeReview, builtin: codeReviewPrompt, cur: cur.Steps.CodeReview},
-		{key: "security_review", file: "security-review", text: in.SecurityReview, builtin: securityReviewPrompt, cur: cur.Steps.SecurityReview},
-		{key: "risk_assessment", file: "risk-assessment", text: in.RiskAssessment, builtin: riskPrompt, cur: cur.Steps.RiskAssessment},
+		{key: "code_review", file: "code-review", text: in.CodeReview, builtin: codeReviewPrompt, model: in.CodeReviewModel, cur: cur.Steps.CodeReview},
+		{key: "security_review", file: "security-review", text: in.SecurityReview, builtin: securityReviewPrompt, model: in.SecurityReviewModel, cur: cur.Steps.SecurityReview},
+		{key: "risk_assessment", file: "risk-assessment", text: in.RiskAssessment, builtin: riskPrompt, model: in.RiskAssessmentModel, cur: cur.Steps.RiskAssessment},
 	}
 	pending := map[string][]byte{} // new prompt files by relative path
 	for i := range steps {
 		s := &steps[i]
+		s.model = strings.TrimSpace(s.model)
+		if err := checkModel(s.model); err != nil {
+			return config{}, fieldError{"model_" + s.key, fmt.Errorf("%s model %w", s.key, err)}
+		}
 		text := strings.ReplaceAll(s.text, "\r\n", "\n")
 		switch {
 		case strings.TrimSpace(text) == "":
@@ -239,10 +260,12 @@ func (h *configHolder) save(ctx context.Context, in settingsInput) (config, erro
 			m["agent"] = mustJSON(in.Agent)
 		}
 		m["prompt_file"] = mustJSON(s.promptFile)
+		m["model"] = mustJSON(s.model)
 		stepsRaw[s.key] = mustJSON(m)
 	}
 	top["steps"] = mustJSON(stepsRaw)
 	top["repositories"] = mustJSON(repos)
+	top["skills_dir"] = mustJSON(skillsDir)
 	out, err := json.MarshalIndent(top, "", "  ")
 	if err != nil {
 		return config{}, err

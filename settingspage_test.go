@@ -42,6 +42,17 @@ func TestSettingsPageShowsHandEditedConfig(t *testing.T) {
 		"my &lt;review&gt; prompt", html.EscapeString(securityReviewPrompt)[:200], `name="prompt_risk_assessment"`,
 		`hx-get="/settings/status/gh" hx-trigger="load"`, `<h2 id="repos-h" tabindex="-1">`, `hx-get="/settings/status/codex" hx-trigger="load"`,
 		`hx-get="/settings/prompt-default?step=code_review"`, `<button id="save">Save</button>`, "need a restart")
+	// Mixed agents: each model field's placeholder and suggestions follow its own step's agent.
+	mustContain(t, body, `<datalist id="claude-models"><option value="opus"><option value="sonnet"><option value="fable"><option value="haiku"></datalist>`,
+		`<label class="label" for="model-code_review">Code review</label>`,
+		`id="model-code_review" name="model_code_review" value="gpt-5" placeholder="Codex default" autocomplete="off" spellcheck="false" aria-describedby="model-code_review-error models-hint">`,
+		`id="model-security_review" name="model_security_review" value="sonnet" placeholder="opus" list="claude-models" autocomplete`,
+		`id="model-risk_assessment" name="model_risk_assessment" value="" placeholder="opus" list="claude-models" autocomplete`,
+		`<p id="model-code_review-error" class="field-error"></p>`,
+		`<label class="label" for="skills-dir">Skills folder</label>`, `id="skills-dir" name="skills_dir" value="."`, `<p id="skills-dir-error" class="field-error"></p>`)
+	if strings.Contains(body, `aria-invalid`) {
+		t.Error("a field is marked invalid without an error")
+	}
 	if strings.Contains(body, `" checked>`) {
 		t.Error("an agent is preselected although the steps are mixed")
 	}
@@ -202,7 +213,9 @@ func TestSettingsPromptDefault(t *testing.T) {
 func settingsForm(cfg config, agent string, repos ...string) url.Values {
 	v := url.Values{"agent": {agent}, "repo": repos,
 		"prompt_code_review": {cfg.Steps.CodeReview.Prompt}, "prompt_security_review": {cfg.Steps.SecurityReview.Prompt},
-		"prompt_risk_assessment": {cfg.Steps.RiskAssessment.Prompt}}
+		"prompt_risk_assessment": {cfg.Steps.RiskAssessment.Prompt}, "skills_dir": {cfg.skillsDirRaw},
+		"model_code_review": {cfg.Steps.CodeReview.Model}, "model_security_review": {cfg.Steps.SecurityReview.Model},
+		"model_risk_assessment": {cfg.Steps.RiskAssessment.Model}}
 	return v
 }
 
@@ -238,6 +251,9 @@ func TestSettingsSaveFirstLaunch(t *testing.T) {
 	got, err := loadConfig(path)
 	if err != nil || len(got.Repositories) != 1 || got.Steps.CodeReview.Agent != "codex" || got.Steps.SecurityReview.Agent != "codex" || got.Steps.RiskAssessment.Agent != "codex" {
 		t.Errorf("saved %+v, %v", got, err)
+	}
+	if saved := readFile(t, path); !strings.Contains(saved, `"skills_dir": ""`) || strings.Count(saved, `"model": ""`) != 3 {
+		t.Errorf("empty skills folder or models not written: %s", saved)
 	}
 	if len(applied) != 1 || h.get().Repositories[0] != "a/b" {
 		t.Errorf("not applied live: %v, %v", applied, h.get().Repositories)
@@ -332,5 +348,73 @@ func TestSettingsSaveForeignOrigin(t *testing.T) {
 	}
 	if readFile(t, path) != before {
 		t.Error("config changed")
+	}
+}
+
+func TestSettingsPageShowsSkillsDirAndModelsEscaped(t *testing.T) {
+	path := writeConfig(t, `{"skills_dir": "s&k", "steps": {"code_review": {"agent": "codex", "model": "<m>"}, "security_review": {"agent": "codex"}, "risk_assessment": {"agent": "codex"}}}`)
+	os.Mkdir(filepath.Join(filepath.Dir(path), "s&k"), 0700)
+	h, _ := holderFor(t, path)
+	body := settingsReq(t, h, localReq(http.MethodGet, "/settings", "")).Body.String()
+	mustContain(t, body, `name="skills_dir" value="s&amp;k"`, `name="model_code_review" value="&lt;m&gt;" placeholder="Codex default" autocomplete`,
+		`name="model_security_review" value="" placeholder="Codex default" autocomplete`)
+	if strings.Contains(body, `list="claude-models"`) {
+		t.Error("Claude suggestions on a Codex step")
+	}
+}
+
+func TestSettingsSaveSkillsDirAndModels(t *testing.T) {
+	path := writeConfig(t, `{"repositories": ["a/b"]}`)
+	dir := filepath.Dir(path)
+	os.Mkdir(filepath.Join(dir, "skills"), 0700)
+	h, _ := holderFor(t, path)
+	var applied config
+	h.onApply = func(c config) { applied = c }
+	v := settingsForm(h.get(), "", "a/b")
+	v.Set("skills_dir", "skills")
+	v.Set("model_security_review", "sonnet")
+	if rec := postSettings(t, h, v, true, ""); rec.Header().Get("HX-Redirect") != "/" {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if applied.SkillsDir != filepath.Join(dir, "skills") || applied.Steps.SecurityReview.Model != "sonnet" {
+		t.Errorf("applied SkillsDir %q, models %+v", applied.SkillsDir, applied.Steps)
+	}
+	// The page shows the folder as written, not the resolved path.
+	mustContain(t, settingsReq(t, h, localReq(http.MethodGet, "/settings", "")).Body.String(), `name="skills_dir" value="skills"`, `name="model_security_review" value="sonnet"`)
+}
+
+func TestSettingsSaveFieldErrors(t *testing.T) {
+	path := writeConfig(t, `{"repositories": ["a/b"]}`)
+	dir := filepath.Dir(path)
+	os.WriteFile(filepath.Join(dir, "afile"), nil, 0600)
+	h, _ := holderFor(t, path)
+	before := readFile(t, path)
+	tests := []struct{ field, value, id, want string }{
+		{"skills_dir", "nope", "skills-dir", "skills_dir: stat " + filepath.Join(dir, "nope") + ": no such file or directory"},
+		{"skills_dir", "afile", "skills-dir", "skills_dir: " + filepath.Join(dir, "afile") + " is not a directory"},
+		{"model_code_review", "-x", "model-code_review", `code_review model must not start with &#34;-&#34; or contain whitespace or control characters, got &#34;-x&#34;`},
+		{"model_security_review", "a b", "model-security_review", `security_review model must not start with &#34;-&#34; or contain whitespace or control characters, got &#34;a b&#34;`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.field+"="+tc.value, func(t *testing.T) {
+			v := settingsForm(h.get(), "", "a/b")
+			v.Set("model_risk_assessment", "haiku")
+			v.Set(tc.field, tc.value)
+			rec := postSettings(t, h, v, true, "")
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status %d, want 422", rec.Code)
+			}
+			body := rec.Body.String()
+			mustContain(t, body, `<p class="alert alert-error" role="alert"><span>`+tc.want+`</span></p>`,
+				`<p id="`+tc.id+`-error" class="field-error">`+tc.want+`</p>`,
+				`name="`+tc.field+`" value="`+html.EscapeString(tc.value)+`"`, `aria-describedby="`+tc.id+`-error`,
+				`name="model_risk_assessment" value="haiku"`)
+			if strings.Count(body, `aria-invalid="true"`) != 1 || !regexp.MustCompile(`id="`+tc.id+`" [^>]*aria-invalid="true">`).MatchString(body) {
+				t.Errorf("aria-invalid not only on %s", tc.id)
+			}
+			if readFile(t, path) != before {
+				t.Error("config changed")
+			}
+		})
 	}
 }

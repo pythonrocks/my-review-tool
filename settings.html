@@ -36,6 +36,25 @@
 {{end}}{{if .First}}<input type="hidden" name="first" value="1">
 {{end}}<input type="hidden" name="tab" value="{{.Tab}}">
 {{template "agent" .}}
+<section class="panel" aria-labelledby="models-h">
+<h2 id="models-h">Models</h2>
+<datalist id="claude-models"><option value="opus"><option value="sonnet"><option value="fable"><option value="haiku"></datalist>
+{{range .Steps}}{{$a := or $.Agent .Agent}}{{$err := index $.FieldErrors (print "model_" .Key)}}<div class="field-row">
+<label class="label" for="model-{{.Key}}">{{.Label}}</label>
+<input type="text" class="model-input" id="model-{{.Key}}" name="model_{{.Key}}" value="{{.Model}}" placeholder="{{if eq $a "codex"}}Codex default{{else}}opus{{end}}"{{if eq $a "claude"}} list="claude-models"{{end}} autocomplete="off" spellcheck="false" aria-describedby="model-{{.Key}}-error models-hint"{{if $err}} aria-invalid="true"{{end}}>
+<p id="model-{{.Key}}-error" class="field-error">{{$err}}</p>
+</div>
+{{end}}<p class="muted" id="models-hint">Empty uses the agent's default. Any name the CLI accepts, for example sonnet or a full model id.</p>
+</section>
+{{$err := index .FieldErrors "skills_dir"}}<section class="panel" aria-labelledby="skills-h">
+<h2 id="skills-h">Skills</h2>
+<div class="field-row">
+<label class="label" for="skills-dir">Skills folder</label>
+<input type="text" id="skills-dir" name="skills_dir" value="{{.SkillsDir}}" placeholder="~/review-skills" autocomplete="off" spellcheck="false" aria-describedby="skills-dir-error skills-hint"{{if $err}} aria-invalid="true"{{end}}>
+<p id="skills-dir-error" class="field-error">{{$err}}</p>
+</div>
+<p class="muted" id="skills-hint">Claude steps only. Keep only skills meant for reviews in this folder. Empty turns skills off.</p>
+</section>
 <section class="panel" aria-labelledby="repos-h">
 <h2 id="repos-h" tabindex="-1">Repositories</h2>
 <ul class="chips" id="repo-chips">{{range .Repos}}{{template "chip" .}}{{end}}</ul>

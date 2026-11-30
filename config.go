@@ -25,7 +25,8 @@ type config struct {
 	} `json:"steps"`
 	Skip []skipRule `json:"skip"`
 	// SkillsDir is the folder of skills the Claude agent may use, an absolute path after parseConfig; "" is off.
-	SkillsDir string `json:"skills_dir"`
+	SkillsDir    string `json:"skills_dir"`
+	skillsDirRaw string // skills_dir as written in the file, for the Settings page
 }
 
 // skipRule skips pull requests whose label, title or author matches a regular expression; exactly one field is set.
@@ -145,8 +146,8 @@ func parseConfig(path string, data []byte, readPrompt func(rel string) ([]byte, 
 		if sc.Agent != "claude" && sc.Agent != "codex" {
 			return cfg, fmt.Errorf("config %s: steps.%s.agent must be \"claude\" or \"codex\", got %q", path, name, sc.Agent)
 		}
-		if strings.HasPrefix(sc.Model, "-") || strings.IndexFunc(sc.Model, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
-			return cfg, fmt.Errorf("config %s: steps.%s.model must not start with \"-\" or contain whitespace or control characters, got %q", path, name, sc.Model)
+		if err := checkModel(sc.Model); err != nil {
+			return cfg, fmt.Errorf("config %s: steps.%s.model %w", path, name, err)
 		}
 		if sc.PromptFile == "" {
 			continue
@@ -160,12 +161,21 @@ func parseConfig(path string, data []byte, readPrompt func(rel string) ([]byte, 
 		}
 		sc.Prompt = string(prompt)
 	}
+	cfg.skillsDirRaw = cfg.SkillsDir
 	if cfg.SkillsDir != "" {
 		if cfg.SkillsDir, err = resolveSkillsDir(path, cfg.SkillsDir); err != nil {
 			return cfg, fmt.Errorf("config %s: skills_dir: %w", path, err)
 		}
 	}
 	return cfg, nil
+}
+
+// checkModel refuses a model the CLI could read as a flag or split into arguments; "" is the default.
+func checkModel(s string) error {
+	if strings.HasPrefix(s, "-") || strings.IndexFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return fmt.Errorf("must not start with \"-\" or contain whitespace or control characters, got %q", s)
+	}
+	return nil
 }
 
 // resolveSkillsDir expands a leading ~, resolves dir against the config file's directory and checks it is a directory.
