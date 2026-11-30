@@ -5,8 +5,8 @@
   "auto_review_max_age": "168h",
   "skills_dir": "",
   "steps": {
-    "code_review": {"agent": "claude", "prompt_file": ""},
-    "security_review": {"agent": "claude", "prompt_file": ""},
-    "risk_assessment": {"agent": "claude", "prompt_file": ""}
+    "code_review": {"agent": "claude", "prompt_file": "", "model": ""},
+    "security_review": {"agent": "claude", "prompt_file": "", "model": ""},
+    "risk_assessment": {"agent": "claude", "prompt_file": "", "model": ""}
   }
 }

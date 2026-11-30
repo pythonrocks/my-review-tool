@@ -89,9 +89,9 @@ const handEdited = `{
     "my_note": {"keep": [1, 2]},
     "skills_dir": ".",
     "steps": {
-        "code_review": {"agent": "codex", "prompt_file": "mine/cr.md", "x_extra": true},
-        "security_review": {"agent": "claude", "prompt_file": ""},
-        "risk_assessment": {"agent": "claude", "prompt_file": ""},
+        "code_review": {"agent": "codex", "prompt_file": "mine/cr.md", "x_extra": true, "model": "gpt-5"},
+        "security_review": {"agent": "claude", "prompt_file": "", "model": "sonnet"},
+        "risk_assessment": {"agent": "claude", "prompt_file": "", "model": ""},
         "future_step": {"agent": "claude"}
     }
 }`
@@ -112,7 +112,8 @@ func TestSaveRoundTripsHandEditedConfig(t *testing.T) {
 	if len(f.calls) != 0 {
 		t.Errorf("configured repos were checked with gh: %v", f.calls)
 	}
-	if cfg.Concurrency != 4 || cfg.Steps.CodeReview.Prompt != "my review prompt\r\nline 2\n" || len(cfg.Skip) != 2 || cfg.Skip[0].re == nil || cfg.SkillsDir != dir {
+	if cfg.Concurrency != 4 || cfg.Steps.CodeReview.Prompt != "my review prompt\r\nline 2\n" || len(cfg.Skip) != 2 || cfg.Skip[0].re == nil || cfg.SkillsDir != dir ||
+		cfg.Steps.CodeReview.Model != "gpt-5" || cfg.Steps.SecurityReview.Model != "sonnet" {
 		t.Errorf("returned config = %+v", cfg)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "prompts")); err == nil {

@@ -30,11 +30,11 @@ The same page is the Settings page: the app menu's **Settings…** (Cmd-,) and t
 - **Prompts**: one tab per step (code review, security review, risk assessment) with the current prompt and **Reset to default**, which puts the built-in prompt back in the text box (saved only with Save). A repository's `.myreview.json` can still override them (see [Repository policy](#repository-policy)).
 - **Save**: validates the input and on success opens the dashboard. Errors (a blank prompt, a prompt over 64 KiB or with a NUL byte, a repository that is not `owner/name` in GitHub's charset or that `gh repo view` cannot see, more than 100 repositories) show on the page with your input kept, and nothing is written.
 
-Saving writes the config file with mode 0600 through a temp file and a rename (a symlinked config is updated at its target). Only `repositories`, `steps.<step>.agent` (when an agent was chosen) and `steps.<step>.prompt_file` are changed; every other key, unknown ones included, is kept. The file is re-marshalled: keys come out sorted and the formatting is normalized to a 2-space indent, so hand-made layout does not survive a Save.
+Saving writes the config file with mode 0600 through a temp file and a rename (a symlinked config is updated at its target). Only `repositories`, `steps.<step>.agent` (when an agent was chosen) and `steps.<step>.prompt_file` are changed (a step's `model` is not shown on the page and is kept, also when the agent is switched); every other key, unknown ones included, is kept. The file is re-marshalled: keys come out sorted and the formatting is normalized to a 2-space indent, so hand-made layout does not survive a Save.
 
 A prompt equal to the built-in one is saved as `prompt_file: ""`, so later built-in improvements apply. An unchanged custom prompt keeps its `prompt_file`. An edited prompt is written to `prompts/<code-review|security-review|risk-assessment>.md` next to the config file (directory 0700, file 0600) and referenced as `prompt_file`. These files stay after a Reset to default.
 
-Live apply: a Save takes effect without a restart for `repositories` and `steps`. The poller polls at once with the new repositories; a removed repository's pull requests leave the dashboard and its queued and running reviews are cancelled, while its saved results stay on disk (re-adding it shows them again). A new agent or prompt applies to the next review that starts; a running review finishes with the settings it started with. A hand edit of `skills_dir` in the file takes effect at the next Settings save or at a restart. `concurrency`, `quiet_period`, `auto_review_max_age` and `skip` still need a restart.
+Live apply: a Save takes effect without a restart for `repositories` and `steps`. The poller polls at once with the new repositories; a removed repository's pull requests leave the dashboard and its queued and running reviews are cancelled, while its saved results stay on disk (re-adding it shows them again). A new agent or prompt applies to the next review that starts; a running review finishes with the settings it started with. A hand edit of `skills_dir` or of a step's `model` in the file takes effect at the next Settings save or at a restart. `concurrency`, `quiet_period`, `auto_review_max_age` and `skip` still need a restart.
 
 Every open PR in a watched repository created within `auto_review_max_age` (default 7 days) gets three agent runs, so watching a busy repository costs a lot of agent time. Older PRs are shown as `on demand` and reviewed only when you click Review.
 
@@ -52,14 +52,17 @@ Every open PR in a watched repository created within `auto_review_max_age` (defa
 
 ```json
 "steps": {
-  "code_review":     {"agent": "claude", "prompt_file": ""},
-  "security_review": {"agent": "claude", "prompt_file": ""},
-  "risk_assessment": {"agent": "claude", "prompt_file": ""}
+  "code_review":     {"agent": "claude", "prompt_file": "", "model": ""},
+  "security_review": {"agent": "claude", "prompt_file": "", "model": ""},
+  "risk_assessment": {"agent": "claude", "prompt_file": "", "model": ""}
 }
 ```
 
 - `agent`: `"claude"` (default) or `"codex"`, the CLI that runs the step.
 - `prompt_file`: empty (default) for the built-in prompt, or the path of your own prompt file, relative to the directory of the config file. It is read at startup and when Settings saves.
+- `model`: the model the step's agent runs with, passed as `--model <model>` to Claude or `-m <model>` to Codex. Empty or absent (default) means `opus` for a Claude step, and no flag for a Codex step, so Codex uses its own default. Any name the CLI accepts works, for example `"sonnet"`, `"haiku"` or a full model id; myReview does not check it, and an unknown name fails the step with the CLI's error. The value must not start with `-` or contain whitespace or control characters. It is set only in the file, not on the Settings page; a hand edit takes effect at the next Settings save or at a restart. When you switch a step's agent, update or clear its `model` too: a Claude model name makes a Codex step fail with the CLI's error, and the reverse.
+
+> **Cost note.** Claude steps now run with `opus` when no `model` is set; before, they used the Claude CLI's built-in default. This can raise the cost of each review. Set `"model": "sonnet"` (or another model) on a step to change it.
 
 Validation rules, checked in this order; the first failure prints `config <path>: <reason>` on stderr and exits with status 1:
 
@@ -70,6 +73,7 @@ Validation rules, checked in this order; the first failure prints `config <path>
 - `quiet_period` is a non-negative Go duration string (`quiet_period must be a non-negative duration such as "5m", got "<value>"`);
 - `auto_review_max_age` is a non-negative Go duration string (`auto_review_max_age must be a non-negative duration such as "168h", got "<value>"`);
 - each `steps.<step>.agent` is `"claude"` or `"codex"` (`steps.<step>.agent must be "claude" or "codex", got "<value>"`);
+- each non-empty `steps.<step>.model` does not start with `-` and has no whitespace or control characters (`steps.<step>.model must not start with "-" or contain whitespace or control characters, got "<value>"`);
 - each non-empty `steps.<step>.prompt_file` is readable and not empty (`steps.<step>.prompt_file: <error>`);
 - a non-empty `skills_dir` is an existing directory (`skills_dir: <error>`, for example `skills_dir: stat /x: no such file or directory` or `skills_dir: /x is not a directory`);
 - each `skip[N]` rule sets exactly one of `label`, `title` or `author` (`skip[N]: must set exactly one of "label", "title" or "author"`) to a valid Go regular expression (`skip[N].<field>: invalid regular expression "<pattern>": <error>`).
@@ -134,9 +138,9 @@ Failures are never silent and never fall back to the defaults. They affect only 
   - `agent`: exactly `claude` or `codex`;
   - `prompt`: a non-blank inline prompt text (there is no `prompt_file`).
 
-**Fallbacks.** Each setting falls back on its own: the threshold to `High`, the areas to `authentication`, `authorization` and `data model`, a step's agent and prompt to that step's settings in your config (the built-in prompt or `prompt_file`). A policy may, for example, set only `security_review.prompt` and keep your agent for that step.
+**Fallbacks.** Each setting falls back on its own: the threshold to `High`, the areas to `authentication`, `authorization` and `data model`, a step's agent and prompt to that step's settings in your config (the built-in prompt or `prompt_file`). A policy may, for example, set only `security_review.prompt` and keep your agent for that step. A policy has no `model` key: a step keeps your `model` when the policy's agent is the same as yours, and when the policy switches the step to the other agent, the model is cleared so that agent uses its default (`opus` for Claude, Codex's own default for Codex).
 
-**What a policy cannot change.** Only the agent (`claude` or `codex`) and the prompt text per step. The invocations and flags, the sandbox, the stripped environment, the temp checkout, timeouts, output caps, the JSON schemas, the output validation and the risk decision stay as described under [Review agents](#review-agents) and [Risk assessment](user-guide.md#risk-assessment). The `## Pull request` block with its untrusted-data notes is still appended after a policy prompt, and a prompt that asks for different output still has to pass validation.
+**What a policy cannot change.** Only the agent (`claude` or `codex`) and the prompt text per step; not the model. The invocations and flags, the sandbox, the stripped environment, the temp checkout, timeouts, output caps, the JSON schemas, the output validation and the risk decision stay as described under [Review agents](#review-agents) and [Risk assessment](user-guide.md#risk-assessment). The `## Pull request` block with its untrusted-data notes is still appended after a policy prompt, and a prompt that asks for different output still has to pass validation.
 
 **Trust.** The policy is written by the repository's maintainers, not by the PR author, but its prompts run on your machine with your agent login. A policy may switch a step to `codex`, and then the [Codex read gap](architecture.md#safety) applies on your machine. A policy can also lower the threshold or remove sensitive areas; that is the repository team's choice.
 

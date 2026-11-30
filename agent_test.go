@@ -160,22 +160,23 @@ func readFile(t *testing.T, path string) string {
 func TestRunAgentClaude(t *testing.T) {
 	rec := fakeAgent(t, "claude", `echo '{"type":"result","is_error":false,"result":"ok","total_cost_usd":0.1,"structured_output":{"summary":"Adds a.","findings":[{"severity":"High","file":"a.go","line":4,"description":"bug"}]}}'`)
 	dir, tmp := t.TempDir(), t.TempDir()
-	got, err := runAgent(context.Background(), "claude", "PROMPT\n## Pull request\n", dir, tmp, "code-review", nil, "")
+	got, err := runAgent(context.Background(), "claude", "PROMPT\n## Pull request\n", dir, tmp, "code-review", nil, "", "")
 	if want := []finding{{Severity: "High", File: "a.go", Description: "bug", Line: 4}}; err != nil || !reflect.DeepEqual(got.Findings, want) || got.Summary != "Adds a." {
 		t.Fatalf("runAgent = %v, %v; want %v", got, err, want)
 	}
 	wantArgs := []string{"-p", "--restricted", "--tools", "Read,Grep,Glob", "--strict-mcp-config", "--permission-prompts", "none",
-		"--output-format", "json", "--json-schema", codeReviewSchema}
+		"--model", "opus", "--output-format", "json", "--json-schema", codeReviewSchema}
 	if args := strings.Split(strings.TrimSuffix(readFile(t, rec+"/args"), "\x00"), "\x00"); !slices.Equal(args, wantArgs) {
 		t.Errorf("args = %q\nwant %q", args, wantArgs)
 	}
 	checkRecorded(t, rec, dir)
 
 	rec = fakeAgent(t, "claude", `echo '{"structured_output":{"findings":[]}}'`)
-	if got, err := runAgent(context.Background(), "claude", "PROMPT\n## Pull request\n", dir, tmp, "security-review", nil, ""); err != nil || got.Summary != "" {
+	if got, err := runAgent(context.Background(), "claude", "PROMPT\n## Pull request\n", dir, tmp, "security-review", nil, "", "sonnet"); err != nil || got.Summary != "" {
 		t.Fatalf("security runAgent = %v, %v", got, err)
 	}
 	wantArgs[len(wantArgs)-1] = findingsSchema
+	wantArgs[slices.Index(wantArgs, "opus")] = "sonnet"
 	if args := strings.Split(strings.TrimSuffix(readFile(t, rec+"/args"), "\x00"), "\x00"); !slices.Equal(args, wantArgs) {
 		t.Errorf("security args = %q\nwant %q", args, wantArgs)
 	}
@@ -207,13 +208,13 @@ func TestRunAgentClaudeSkills(t *testing.T) {
 	dir, tmp, skills := t.TempDir(), t.TempDir(), skillsFolder(t)
 	plug := tmp + "/security-review.plugin"
 	rec := fakeAgent(t, "claude", "cp -R "+plug+" $rec/plugin\n"+`echo '{"structured_output":{"findings":[]}}'`)
-	if _, err := runAgent(context.Background(), "claude", "x", dir, tmp, "security-review", nil, skills); err != nil {
+	if _, err := runAgent(context.Background(), "claude", "x", dir, tmp, "security-review", nil, skills, "sonnet"); err != nil {
 		t.Fatal(err)
 	}
 	wantArgs := []string{"-p", "--restricted", "--tools", "Read,Grep,Glob,Skill", "--strict-mcp-config", "--permission-prompts", "none",
 		"--plugin-dir", plug, "--add-dir", plug + "/skills",
 		"--settings", `{"disableBundledSkills":true,"permissions":{"deny":["Skill(plugin-authoring)"]}}`,
-		"--output-format", "json", "--json-schema", findingsSchema}
+		"--model", "sonnet", "--output-format", "json", "--json-schema", findingsSchema}
 	if args := strings.Split(strings.TrimSuffix(readFile(t, rec+"/args"), "\x00"), "\x00"); !slices.Equal(args, wantArgs) {
 		t.Errorf("args = %q\nwant %q", args, wantArgs)
 	}
@@ -234,7 +235,7 @@ func TestRunAgentSkillsSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := fakeAgent(t, "claude", `echo '{"structured_output":{"findings":[]}}'`)
-	res, err := runAgent(context.Background(), "claude", "x", t.TempDir(), t.TempDir(), "code-review", nil, skills)
+	res, err := runAgent(context.Background(), "claude", "x", t.TempDir(), t.TempDir(), "code-review", nil, skills, "")
 	if err == nil || !strings.HasPrefix(err.Error(), "skills_dir:") || res.ErrorKind != errOther {
 		t.Errorf("runAgent = %+v, %v; want kind other, skills_dir error", res, err)
 	}
@@ -246,7 +247,7 @@ func TestRunAgentSkillsSymlink(t *testing.T) {
 func TestRunAgentCodex(t *testing.T) {
 	rec := fakeAgent(t, "codex", `echo '{"findings":[{"severity":"Low","file":"b.go","line":0,"description":"nit"}]}' > "$out"`)
 	dir, tmp := t.TempDir(), t.TempDir()
-	got, err := runAgent(context.Background(), "codex", "PROMPT\n## Pull request\n", dir, tmp, "security-review", nil, skillsFolder(t))
+	got, err := runAgent(context.Background(), "codex", "PROMPT\n## Pull request\n", dir, tmp, "security-review", nil, skillsFolder(t), "")
 	if want := []finding{{Severity: "Low", File: "b.go", Description: "nit", Line: 0}}; err != nil || !reflect.DeepEqual(got.Findings, want) {
 		t.Fatalf("runAgent = %v, %v; want %v", got, err, want)
 	}
@@ -263,10 +264,13 @@ func TestRunAgentCodex(t *testing.T) {
 	checkRecorded(t, rec, dir)
 
 	rec = fakeAgent(t, "codex", `echo '{"summary":"Adds b.","findings":[]}' > "$out"`)
-	if got, err := runAgent(context.Background(), "codex", "x", dir, tmp, "code-review", nil, ""); err != nil || got.Summary != "Adds b." {
+	if got, err := runAgent(context.Background(), "codex", "x", dir, tmp, "code-review", nil, "", "x"); err != nil || got.Summary != "Adds b." {
 		t.Fatalf("code review runAgent = %v, %v", got, err)
 	}
 	args := strings.Split(strings.TrimSuffix(readFile(t, rec+"/args"), "\x00"), "\x00")
+	if !slices.Equal(args[:9], append(slices.Clone(wantArgs[:7]), "-m", "x")) || args[9] != "-c" {
+		t.Errorf("codex -m args = %q", args)
+	}
 	if i := slices.Index(args, "--output-schema"); i < 0 || args[i+1] != tmp+"/code-review.schema.json" {
 		t.Errorf("code review args = %q", args)
 	}
@@ -305,7 +309,7 @@ func TestRunAgentFailures(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fakeAgent(t, tc.agent, tc.body)
-			_, err := runAgent(context.Background(), tc.agent, "x", t.TempDir(), t.TempDir(), "code-review", nil, "")
+			_, err := runAgent(context.Background(), tc.agent, "x", t.TempDir(), t.TempDir(), "code-review", nil, "", "")
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("err = %v, want %q", err, tc.want)
 			}
@@ -316,7 +320,7 @@ func TestRunAgentFailures(t *testing.T) {
 func TestRunAgentNotFound(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	for _, a := range []string{"claude", "codex"} {
-		if _, err := runAgent(context.Background(), a, "x", t.TempDir(), t.TempDir(), "s", nil, ""); err == nil || err.Error() != a+" not found in PATH" {
+		if _, err := runAgent(context.Background(), a, "x", t.TempDir(), t.TempDir(), "s", nil, "", ""); err == nil || err.Error() != a+" not found in PATH" {
 			t.Errorf("%s: err = %v", a, err)
 		}
 	}
@@ -347,7 +351,7 @@ func TestRunAgentKillsProcessGroup(t *testing.T) {
 				}()
 			}
 			start := time.Now()
-			res, err := runAgent(ctx, "claude", "x", t.TempDir(), t.TempDir(), "s", nil, "")
+			res, err := runAgent(ctx, "claude", "x", t.TempDir(), t.TempDir(), "s", nil, "", "")
 			if !errors.Is(err, tc.want) || res.Usage != nil {
 				t.Errorf("err = %v, usage %+v; want %v and no usage", err, res.Usage, tc.want)
 			}

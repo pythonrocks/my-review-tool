@@ -24,7 +24,7 @@ func sampleRun(runID string, started time.Time) runRecord {
 	codex := &agentUsage{Turns: 2, tokens: tokens{70, 7, 10, 0}, Models: []modelUsage{{Model: "codex default", tokens: tokens{70, 7, 10, 0}}}}
 	step := func(name, agent string, u *agentUsage) stepMetrics {
 		return stepMetrics{Step: name, Agent: agent, PromptSHA: "sha-" + agent, StartedAt: started, FinishedAt: started.Add(time.Minute),
-			WallMs: 60000, Status: statusDone, Items: 2, Usage: u}
+			WallMs: 60000, Status: statusDone, Items: 2, Usage: u, RequestedModel: stepModel(agent, "")}
 	}
 	risk := step("risk assessment", "claude", nil)
 	risk.Status, risk.ErrorKind, risk.Error = statusFailed, errTimeout, "SECRET agent reason"
@@ -88,7 +88,7 @@ func TestMetricsDBMigratesAndReopens(t *testing.T) {
 	db := readDB(t, dir)
 	var v int
 	db.QueryRow("PRAGMA user_version").Scan(&v)
-	if v != 2 || count(t, db, "ai_runs") != 2 || count(t, db, "ai_steps") != 6 || count(t, db, "ai_step_models") != 6 {
+	if v != 3 || count(t, db, "ai_runs") != 2 || count(t, db, "ai_steps") != 6 || count(t, db, "ai_step_models") != 6 {
 		t.Fatalf("version %d, runs %d, steps %d, models %d", v, count(t, db, "ai_runs"), count(t, db, "ai_steps"), count(t, db, "ai_step_models"))
 	}
 }
@@ -134,18 +134,19 @@ func TestMetricsDBRows(t *testing.T) {
 
 	type stepRow struct {
 		sha, kind     sql.NullString
+		model         sql.NullString
 		cost          sql.NullFloat64
 		in, items     sql.NullInt64
 		status, agent string
 	}
-	rows, err := db.Query("SELECT prompt_sha, error_kind, cost_usd, input_tokens, items, status, agent FROM ai_steps WHERE run_id='r1' ORDER BY seq")
+	rows, err := db.Query("SELECT prompt_sha, error_kind, cost_usd, input_tokens, items, status, agent, requested_model FROM ai_steps WHERE run_id='r1' ORDER BY seq")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var steps []stepRow
 	for rows.Next() {
 		var s stepRow
-		rows.Scan(&s.sha, &s.kind, &s.cost, &s.in, &s.items, &s.status, &s.agent)
+		rows.Scan(&s.sha, &s.kind, &s.cost, &s.in, &s.items, &s.status, &s.agent, &s.model)
 		steps = append(steps, s)
 	}
 	rows.Close()
@@ -157,10 +158,10 @@ func TestMetricsDBRows(t *testing.T) {
 			t.Fatalf("step %d prompt_sha %v", i, s.sha)
 		}
 	}
-	if c := steps[0]; c.cost.Float64 != 0.42 || c.kind.Valid || c.items.Int64 != 2 {
+	if c := steps[0]; c.cost.Float64 != 0.42 || c.kind.Valid || c.items.Int64 != 2 || c.model.String != "opus" {
 		t.Fatalf("claude step %+v", c)
 	}
-	if c := steps[1]; c.cost.Valid || c.in.Int64 != 70 { // codex: tokens, no price
+	if c := steps[1]; c.cost.Valid || c.in.Int64 != 70 || c.model.Valid { // codex: tokens, no price, default model
 		t.Fatalf("codex step %+v", c)
 	}
 	if c := steps[2]; c.cost.Valid || c.in.Valid || c.items.Valid || c.kind.String != errTimeout || c.status != statusFailed { // no report
@@ -304,23 +305,36 @@ func TestMetricsDBCloseDrains(t *testing.T) {
 	}
 }
 
-func TestMetricsDBMigratesV1(t *testing.T) {
-	dir := t.TempDir()
+// TestMetricsDBMigratesOld migrates a version 1 and a version 2 file holding a step row in the old shape.
+func TestMetricsDBMigratesOld(t *testing.T) {
 	all := migrations
-	migrations = all[:1]
-	recordAll(t, openTestDB(t, dir), sampleRun("r1", time.Now()))
-	migrations = all
-	var v int
-	if readDB(t, dir).QueryRow("PRAGMA user_version").Scan(&v); v != 1 {
-		t.Fatalf("setup at version %d", v)
-	}
-	m := openTestDB(t, dir)
-	m.recordReview(sampleReview("r1", time.Now()))
-	m.close(5 * time.Second)
-	db := readDB(t, dir)
-	db.QueryRow("PRAGMA user_version").Scan(&v)
-	if v != 2 || count(t, db, "ai_runs") != 1 || count(t, db, "ai_steps") != 3 || count(t, db, "review_submissions") != 1 || count(t, db, "review_step_counts") != 2 {
-		t.Fatalf("version %d, runs %d, steps %d, reviews %d", v, count(t, db, "ai_runs"), count(t, db, "ai_steps"), count(t, db, "review_submissions"))
+	defer func() { migrations = all }()
+	for from := 1; from <= 2; from++ {
+		dir := t.TempDir()
+		migrations = all[:from]
+		openTestDB(t, dir).close(5 * time.Second)
+		migrations = all
+		if _, err := readDB(t, dir).Exec(`INSERT INTO ai_runs (run_id, repo, number, head_sha, attempt, started_at, finished_at, outcome, app_version)
+VALUES ('old', 'o/r', 1, 'abc', 1, 't', 't', 'done', 'v');
+INSERT INTO ai_steps (run_id, seq, step, agent, started_at, finished_at, wall_ms, status) VALUES ('old', 0, 'code review', 'claude', 't', 't', 1, 'done')`); err != nil {
+			t.Fatal(err)
+		}
+		m := openTestDB(t, dir)
+		m.record(sampleRun("r1", time.Now()))
+		m.recordReview(sampleReview("r1", time.Now()))
+		m.close(5 * time.Second)
+		db := readDB(t, dir)
+		var v int
+		db.QueryRow("PRAGMA user_version").Scan(&v)
+		if v != 3 || count(t, db, "ai_runs") != 2 || count(t, db, "ai_steps") != 4 || count(t, db, "review_submissions") != 1 || count(t, db, "review_step_counts") != 2 {
+			t.Fatalf("from %d: version %d, runs %d, steps %d, reviews %d", from, v, count(t, db, "ai_runs"), count(t, db, "ai_steps"), count(t, db, "review_submissions"))
+		}
+		var old, cur sql.NullString
+		db.QueryRow("SELECT requested_model FROM ai_steps WHERE run_id='old'").Scan(&old)
+		db.QueryRow("SELECT requested_model FROM ai_steps WHERE run_id='r1' AND seq=0").Scan(&cur)
+		if old.Valid || cur.String != "opus" {
+			t.Fatalf("from %d: requested_model old %v, new %v", from, old, cur)
+		}
 	}
 }
 

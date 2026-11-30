@@ -32,6 +32,7 @@ type stepResult struct {
 	Usage            *agentUsage // nil when the agent produced no final report
 	ErrorKind        string      // of a failed run; runStep sets errTimeout and errCancelled
 	Agent, PromptSHA string      // set by agentStep and the risk step of newWorkflow
+	Model            string      // the requested model, stepModel; "" for codex's default
 }
 
 // taggedFinding is a finding with the step that reported it.
@@ -60,14 +61,14 @@ type workflow struct {
 
 // agentRunner is runAgent; tests replace it. areas are the sensitive area names risk assessment may report;
 // skillsDir is the config's skills_dir.
-type agentRunner func(ctx context.Context, agent, input, dir, tmp, step string, areas []string, skillsDir string) (stepResult, error)
+type agentRunner func(ctx context.Context, agent, input, dir, tmp, step string, areas []string, skillsDir, model string) (stepResult, error)
 
 // agentStep is a review step that runs the agent with the prompt pick selects from the run's policy;
 // name is the filename-safe step name.
 func agentStep(run agentRunner, pick func(effectivePolicy) stepConfig, name, skillsDir string) step {
 	return func(ctx context.Context, pr pullRequest, ws workspace) (stepResult, error) {
 		sc := pick(ws.Policy)
-		res, err := run(ctx, sc.Agent, agentInput(sc.Prompt, pr, pr.HeadSHA, ws.Description, ws.Diff), ws.Dir, ws.Tmp, name, nil, skillsDir)
+		res, err := run(ctx, sc.Agent, agentInput(sc.Prompt, pr, pr.HeadSHA, ws.Description, ws.Diff), ws.Dir, ws.Tmp, name, nil, skillsDir, sc.Model)
 		return withStepConfig(res, sc), err
 	}
 }
@@ -75,6 +76,7 @@ func agentStep(run agentRunner, pick func(effectivePolicy) stepConfig, name, ski
 // withStepConfig returns res with sc's agent and the hash of its resolved prompt.
 func withStepConfig(res stepResult, sc stepConfig) stepResult {
 	res.Agent, res.PromptSHA = sc.Agent, fmt.Sprintf("%x", sha256.Sum256([]byte(sc.Prompt)))
+	res.Model = stepModel(sc.Agent, sc.Model)
 	return res
 }
 
@@ -90,7 +92,7 @@ func newWorkflow(cfg config, fetch func(ctx context.Context, repo string) (*poli
 	risk := func(ctx context.Context, pr pullRequest, ws workspace, findings []taggedFinding) (stepResult, error) {
 		sc := ws.Policy.RiskAssessment
 		input := riskInput(sc.Prompt, pr, pr.HeadSHA, ws.Description, ws.Diff, ws.Policy.Areas, findings)
-		res, err := run(ctx, sc.Agent, input, ws.Dir, ws.Tmp, "risk-assessment", areaNames(ws.Policy.Areas), cfg.SkillsDir)
+		res, err := run(ctx, sc.Agent, input, ws.Dir, ws.Tmp, "risk-assessment", areaNames(ws.Policy.Areas), cfg.SkillsDir, sc.Model)
 		return withStepConfig(res, sc), err
 	}
 	return workflow{pol, ghPrepare,
@@ -121,7 +123,7 @@ func runStep(ctx context.Context, name string, s step, pr pullRequest, ws worksp
 		res, err = s(ctx, pr, ws)
 		return err
 	})
-	m = stepMetrics{Step: name, Agent: res.Agent, PromptSHA: res.PromptSHA, StartedAt: start.UTC(), FinishedAt: time.Now().UTC(),
+	m = stepMetrics{Step: name, Agent: res.Agent, PromptSHA: res.PromptSHA, RequestedModel: res.Model, StartedAt: start.UTC(), FinishedAt: time.Now().UTC(),
 		WallMs: time.Since(start).Milliseconds(), Status: statusDone, Usage: res.Usage}
 	switch {
 	case !failed:
