@@ -22,6 +22,7 @@ type config struct {
 		CodeReview     stepConfig `json:"code_review"`
 		SecurityReview stepConfig `json:"security_review"`
 		RiskAssessment stepConfig `json:"risk_assessment"`
+		Reconciliation stepConfig `json:"reconciliation"`
 	} `json:"steps"`
 	Skip []skipRule `json:"skip"`
 	// SkillsDir is the folder of skills the Claude agent may use, an absolute path after parseConfig; "" is off.
@@ -97,6 +98,7 @@ func defaultConfig() config {
 	cfg.Steps.CodeReview = stepConfig{Agent: "claude", Prompt: codeReviewPrompt}
 	cfg.Steps.SecurityReview = stepConfig{Agent: "claude", Prompt: securityReviewPrompt}
 	cfg.Steps.RiskAssessment = stepConfig{Agent: "claude", Prompt: riskPrompt}
+	cfg.Steps.Reconciliation = stepConfig{Agent: "claude", Prompt: reconciliationPrompt}
 	return cfg
 }
 
@@ -142,7 +144,7 @@ func parseConfig(path string, data []byte, readPrompt func(rel string) ([]byte, 
 		r.re = re
 	}
 	for name, sc := range map[string]*stepConfig{"code_review": &cfg.Steps.CodeReview, "security_review": &cfg.Steps.SecurityReview,
-		"risk_assessment": &cfg.Steps.RiskAssessment} {
+		"risk_assessment": &cfg.Steps.RiskAssessment, "reconciliation": &cfg.Steps.Reconciliation} {
 		if sc.Agent != "claude" && sc.Agent != "codex" {
 			return cfg, fmt.Errorf("config %s: steps.%s.agent must be \"claude\" or \"codex\", got %q", path, name, sc.Agent)
 		}

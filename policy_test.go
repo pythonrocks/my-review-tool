@@ -18,7 +18,8 @@ const fullPolicy = `{
   "steps": {
     "code_review": {"agent": "codex"},
     "security_review": {"agent": "codex", "prompt": "You are a security reviewer."},
-    "risk_assessment": {"prompt": "Assess."}
+    "risk_assessment": {"prompt": "Assess."},
+    "reconciliation": {"prompt": "Merge."}
   }
 }`
 
@@ -76,6 +77,8 @@ func TestParsePolicy(t *testing.T) {
 		{"bad pattern", area(`{"name":"a","paths":["src/[a"]}`), `sensitive_areas[0].paths[0] "src/[a" is not a valid pattern`},
 		{"bad agent", `{"steps":{"security_review":{"agent":"gpt"}}}`, `steps.security_review.agent "gpt" is not claude or codex`},
 		{"blank prompt", `{"steps":{"risk_assessment":{"prompt":" \n"}}}`, "steps.risk_assessment.prompt is blank"},
+		{"blank reconciliation prompt", `{"steps":{"reconciliation":{"prompt":""}}}`, "steps.reconciliation.prompt is blank"},
+		{"bad reconciliation agent", `{"steps":{"reconciliation":{"agent":"gpt"}}}`, `steps.reconciliation.agent "gpt" is not claude or codex`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, err := parsePolicy([]byte(tc.data))
@@ -97,6 +100,7 @@ func TestResolvePolicy(t *testing.T) {
 	cfg.Steps.CodeReview = stepConfig{Agent: "claude", Prompt: "CR", Model: "sonnet"}
 	cfg.Steps.SecurityReview = stepConfig{Agent: "claude", PromptFile: "sec.md", Prompt: "SEC", Model: "haiku"}
 	cfg.Steps.RiskAssessment = stepConfig{Agent: "codex", Prompt: "RISK", Model: "gpt-5"}
+	cfg.Steps.Reconciliation = stepConfig{Agent: "claude", PromptFile: "rec.md", Prompt: "REC", Model: "sonnet"}
 	defaults := []sensitiveArea{{Name: "authentication"}, {Name: "authorization"}, {Name: "data model"}}
 	parse := func(s string) *policy {
 		p, err := parsePolicy([]byte(s))
@@ -110,20 +114,21 @@ func TestResolvePolicy(t *testing.T) {
 		p    *policy
 		want effectivePolicy
 	}{
-		{"no policy", nil, effectivePolicy{"High", "default", defaults, "default", cfg.Steps.CodeReview, cfg.Steps.SecurityReview, cfg.Steps.RiskAssessment}},
-		{"empty policy", parse(`{}`), effectivePolicy{"High", "default", defaults, "default", cfg.Steps.CodeReview, cfg.Steps.SecurityReview, cfg.Steps.RiskAssessment}},
+		{"no policy", nil, effectivePolicy{"High", "default", defaults, "default", cfg.Steps.CodeReview, cfg.Steps.SecurityReview, cfg.Steps.RiskAssessment, cfg.Steps.Reconciliation}},
+		{"empty policy", parse(`{}`), effectivePolicy{"High", "default", defaults, "default", cfg.Steps.CodeReview, cfg.Steps.SecurityReview, cfg.Steps.RiskAssessment, cfg.Steps.Reconciliation}},
 		{"full policy", parse(fullPolicy), effectivePolicy{"Medium", "repository policy",
 			[]sensitiveArea{{"payments", "Charging, refunds, invoices", []string{"billing/**", "api/pay*.go"}}, {"data model", "", []string{"migrations/**"}}},
 			"repository policy",
 			stepConfig{Agent: "codex", Prompt: "CR"},                           // agent-only override keeps the reviewer's prompt
 			stepConfig{Agent: "codex", Prompt: "You are a security reviewer."}, // prompt replaces the prompt_file text
-			stepConfig{Agent: "codex", Prompt: "Assess.", Model: "gpt-5"}}},    // prompt-only override keeps the reviewer's agent and model
+			stepConfig{Agent: "codex", Prompt: "Assess.", Model: "gpt-5"},      // prompt-only override keeps the reviewer's agent and model
+			stepConfig{Agent: "claude", Prompt: "Merge.", Model: "sonnet"}}},   // likewise for reconciliation
 		{"threshold only", parse(`{"severity_threshold":"Critical"}`), effectivePolicy{"Critical", "repository policy", defaults, "default",
-			cfg.Steps.CodeReview, cfg.Steps.SecurityReview, cfg.Steps.RiskAssessment}},
+			cfg.Steps.CodeReview, cfg.Steps.SecurityReview, cfg.Steps.RiskAssessment, cfg.Steps.Reconciliation}},
 		{"same agent keeps the model", parse(`{"steps":{"code_review":{"agent":"claude"}}}`), effectivePolicy{"High", "default", defaults, "default",
-			cfg.Steps.CodeReview, cfg.Steps.SecurityReview, cfg.Steps.RiskAssessment}},
+			cfg.Steps.CodeReview, cfg.Steps.SecurityReview, cfg.Steps.RiskAssessment, cfg.Steps.Reconciliation}},
 		{"no areas", parse(`{"sensitive_areas":[]}`), effectivePolicy{"High", "default", []sensitiveArea{}, "repository policy",
-			cfg.Steps.CodeReview, cfg.Steps.SecurityReview, cfg.Steps.RiskAssessment}},
+			cfg.Steps.CodeReview, cfg.Steps.SecurityReview, cfg.Steps.RiskAssessment, cfg.Steps.Reconciliation}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := resolvePolicy(tc.p, cfg); fmt.Sprintf("%#v", got) != fmt.Sprintf("%#v", tc.want) {

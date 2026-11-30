@@ -215,7 +215,8 @@ func settingsForm(cfg config, agent string, repos ...string) url.Values {
 		"prompt_code_review": {cfg.Steps.CodeReview.Prompt}, "prompt_security_review": {cfg.Steps.SecurityReview.Prompt},
 		"prompt_risk_assessment": {cfg.Steps.RiskAssessment.Prompt}, "skills_dir": {cfg.skillsDirRaw},
 		"model_code_review": {cfg.Steps.CodeReview.Model}, "model_security_review": {cfg.Steps.SecurityReview.Model},
-		"model_risk_assessment": {cfg.Steps.RiskAssessment.Model}}
+		"model_risk_assessment": {cfg.Steps.RiskAssessment.Model},
+		"prompt_reconciliation": {cfg.Steps.Reconciliation.Prompt}, "model_reconciliation": {cfg.Steps.Reconciliation.Model}}
 	return v
 }
 
@@ -249,10 +250,10 @@ func TestSettingsSaveFirstLaunch(t *testing.T) {
 		t.Errorf("config mode %v, want 0600", m)
 	}
 	got, err := loadConfig(path)
-	if err != nil || len(got.Repositories) != 1 || got.Steps.CodeReview.Agent != "codex" || got.Steps.SecurityReview.Agent != "codex" || got.Steps.RiskAssessment.Agent != "codex" {
+	if err != nil || len(got.Repositories) != 1 || got.Steps.CodeReview.Agent != "codex" || got.Steps.SecurityReview.Agent != "codex" || got.Steps.RiskAssessment.Agent != "codex" || got.Steps.Reconciliation.Agent != "codex" {
 		t.Errorf("saved %+v, %v", got, err)
 	}
-	if saved := readFile(t, path); !strings.Contains(saved, `"skills_dir": ""`) || strings.Count(saved, `"model": ""`) != 3 {
+	if saved := readFile(t, path); !strings.Contains(saved, `"skills_dir": ""`) || strings.Count(saved, `"model": ""`) != 4 {
 		t.Errorf("empty skills folder or models not written: %s", saved)
 	}
 	if len(applied) != 1 || h.get().Repositories[0] != "a/b" {
@@ -352,7 +353,7 @@ func TestSettingsSaveForeignOrigin(t *testing.T) {
 }
 
 func TestSettingsPageShowsSkillsDirAndModelsEscaped(t *testing.T) {
-	path := writeConfig(t, `{"skills_dir": "s&k", "steps": {"code_review": {"agent": "codex", "model": "<m>"}, "security_review": {"agent": "codex"}, "risk_assessment": {"agent": "codex"}}}`)
+	path := writeConfig(t, `{"skills_dir": "s&k", "steps": {"code_review": {"agent": "codex", "model": "<m>"}, "security_review": {"agent": "codex"}, "risk_assessment": {"agent": "codex"}, "reconciliation": {"agent": "codex"}}}`)
 	os.Mkdir(filepath.Join(filepath.Dir(path), "s&k"), 0700)
 	h, _ := holderFor(t, path)
 	body := settingsReq(t, h, localReq(http.MethodGet, "/settings", "")).Body.String()

@@ -126,7 +126,7 @@ func TestRunWorkflowShape(t *testing.T) {
 			t.Errorf("risk assessment started after %d of 2 parallel steps", n)
 		}
 		return risk(ctx, p, ws)
-	}), time.Minute}
+	}), time.Minute, nil}
 	done := make(chan [2]string)
 	go func() {
 		st := runWorkflow(context.Background(), pr(1), w)
@@ -150,7 +150,7 @@ func TestRunWorkflowShape(t *testing.T) {
 
 func TestRunWorkflowStepFailure(t *testing.T) {
 	f := newFakes()
-	w := workflow{noPolicy, okPrepare, f.step("code review"), f.step("security review"), asRisk(neverStep(t)), time.Minute}
+	w := workflow{noPolicy, okPrepare, f.step("code review"), f.step("security review"), asRisk(neverStep(t)), time.Minute, nil}
 	done := make(chan [2]string)
 	go func() {
 		st := runWorkflow(context.Background(), pr(1), w)
@@ -175,7 +175,7 @@ func TestRunWorkflowLongErrorIsCut(t *testing.T) {
 	fail := func(context.Context, pullRequest, workspace) (stepResult, error) {
 		return stepResult{}, errors.New(long)
 	}
-	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, okPrepare, okStep, okStep, asRisk(fail), time.Minute})
+	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, okPrepare, okStep, okStep, asRisk(fail), time.Minute, nil})
 	if st.Status != statusFailed || st.FailedStep != "risk assessment" || st.Reason != long[:600] { // é is 2 bytes
 		t.Fatalf("result = %q, %d runes", st.FailedStep, len([]rune(st.Reason)))
 	}
@@ -186,7 +186,7 @@ func TestRunWorkflowTimeout(t *testing.T) {
 		<-ctx.Done()
 		return stepResult{}, ctx.Err()
 	}
-	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, okPrepare, okStep, block, asRisk(neverStep(t)), 10 * time.Millisecond})
+	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, okPrepare, okStep, block, asRisk(neverStep(t)), 10 * time.Millisecond, nil})
 	if st.FailedStep != "security review" || st.Reason != "timed out after 10ms" {
 		t.Fatalf("result = %q, %q", st.FailedStep, st.Reason)
 	}
@@ -201,7 +201,7 @@ func queueFakes(t *testing.T, limit int) (*reviewQueue, *fakes) {
 // and waits for them, so no result is written while dir is removed.
 func queueIn(t *testing.T, dir string, limit int) (*reviewQueue, *fakes) {
 	f := newFakes()
-	q := newReviewQueue(limit, workflow{noPolicy, okPrepare, f.step("code review"), okStep, asRisk(okStep), time.Minute}, resultStore{dir: dir})
+	q := newReviewQueue(limit, workflow{noPolicy, okPrepare, f.step("code review"), okStep, asRisk(okStep), time.Minute, nil}, resultStore{dir: dir})
 	t.Cleanup(func() {
 		q.sync(nil)
 		waitFor(t, "jobs to end", func() bool {
@@ -385,7 +385,7 @@ func TestRunWorkflowPrepareFailure(t *testing.T) {
 		tmpPrepare(t, &tmps)(ctx, pr, tmp)
 		return workspace{}, errors.New("diff too large for review: 300 KiB, limit 256 KiB")
 	}
-	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, prep, neverStep(t), neverStep(t), asRisk(neverStep(t)), time.Minute})
+	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, prep, neverStep(t), neverStep(t), asRisk(neverStep(t)), time.Minute, nil})
 	if st.Findings != nil || st.Status != statusFailed || st.FailedStep != "prepare" || st.Reason != "diff too large for review: 300 KiB, limit 256 KiB" {
 		t.Fatalf("result = %+v", st)
 	}
@@ -395,7 +395,7 @@ func TestRunWorkflowPrepareFailure(t *testing.T) {
 		<-ctx.Done()
 		return workspace{}, ctx.Err()
 	}
-	if st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, slow, neverStep(t), neverStep(t), asRisk(neverStep(t)), 10 * time.Millisecond}); st.FailedStep != "prepare" || st.Reason != "timed out after 10ms" {
+	if st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, slow, neverStep(t), neverStep(t), asRisk(neverStep(t)), 10 * time.Millisecond, nil}); st.FailedStep != "prepare" || st.Reason != "timed out after 10ms" {
 		t.Fatalf("timeout result = %q, %q", st.FailedStep, st.Reason)
 	}
 }
@@ -416,7 +416,7 @@ func TestRunWorkflowFindingsAndCleanup(t *testing.T) {
 		riskGot = slices.SortedFunc(slices.Values(findings), byStep)
 		return stepResult{Areas: []areaEntry{{Area: "authentication", File: "b.go", Line: 2, Reason: "login"}}, Points: []pointOfInterest{{File: "c.go", Line: 0, Reason: "extra"}}}, nil
 	}
-	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, tmpPrepare(t, &tmps), review("High"), review("Low"), riskStep, time.Minute})
+	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, tmpPrepare(t, &tmps), review("High"), review("Low"), riskStep, time.Minute, nil})
 	slices.SortFunc(st.Findings, byStep)
 	want := []taggedFinding{{Step: "code review", finding: finding{Severity: "High", File: "a.go", Description: "d", Line: 1}}, {Step: "security review", finding: finding{Severity: "Low", File: "a.go", Description: "d", Line: 1, Tags: []string{"security"}}}}
 	if st.Status != statusDone || st.FailedStep != "" || st.Reason != "" || !reflect.DeepEqual(st.Findings, want) || st.Summary != "summary High" {
@@ -435,7 +435,7 @@ func TestRunWorkflowFindingsAndCleanup(t *testing.T) {
 	fail := func(context.Context, pullRequest, workspace) (stepResult, error) {
 		return stepResult{}, errors.New("boom")
 	}
-	if st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, tmpPrepare(t, &tmps), review("High"), okStep, asRisk(fail), time.Minute}); st.Findings != nil || st.Summary != "" || st.FailedStep != "risk assessment" || st.Reason != "boom" || !reflect.DeepEqual(st.riskDecision, riskDecision{}) {
+	if st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, tmpPrepare(t, &tmps), review("High"), okStep, asRisk(fail), time.Minute, nil}); st.Findings != nil || st.Summary != "" || st.FailedStep != "risk assessment" || st.Reason != "boom" || !reflect.DeepEqual(st.riskDecision, riskDecision{}) {
 		t.Fatalf("failure result = %+v", st)
 	}
 	assertRemoved(t, tmps)
@@ -447,7 +447,7 @@ func TestRunWorkflowFindingsAndCleanup(t *testing.T) {
 		<-ctx.Done()
 		return stepResult{}, ctx.Err()
 	}
-	if st := runWorkflow(ctx, pr(1), workflow{noPolicy, tmpPrepare(t, &tmps), block, okStep, asRisk(neverStep(t)), time.Minute}); st.Findings != nil || st.FailedStep != "code review" {
+	if st := runWorkflow(ctx, pr(1), workflow{noPolicy, tmpPrepare(t, &tmps), block, okStep, asRisk(neverStep(t)), time.Minute, nil}); st.Findings != nil || st.FailedStep != "code review" {
 		t.Fatalf("cancelled result = %+v", st)
 	}
 	assertRemoved(t, tmps)
@@ -486,6 +486,7 @@ func TestNewWorkflowPassesStepConfig(t *testing.T) {
 	cfg.Steps.CodeReview = stepConfig{Agent: "claude", Prompt: "CODE PROMPT", Model: "m1"}
 	cfg.Steps.SecurityReview = stepConfig{Agent: "codex", Prompt: "SEC PROMPT", Model: "m2"}
 	cfg.Steps.RiskAssessment = stepConfig{Agent: "codex", Prompt: "RISK PROMPT", Model: "m3"}
+	cfg.Steps.Reconciliation = stepConfig{Agent: "claude", Prompt: "REC PROMPT", Model: "m4"}
 	cfg.SkillsDir = "/skills"
 	type call struct {
 		agent, input, dir, tmp, step string
@@ -517,10 +518,15 @@ func TestNewWorkflowPassesStepConfig(t *testing.T) {
 	if _, err := w.riskAssessment(context.Background(), pr, ws, findings); err != nil {
 		t.Fatal(err)
 	}
+	items := []reconciliationItem{{ID: "f0", Step: "code review"}}
+	if res, err := w.reconciliation(context.Background(), pr, ws, items); err == nil || res.ErrorKind != errBadOutput || res.Model != "m4" {
+		t.Errorf("reconciliation = %+v, %v; want f0 missing from the fake's output", res, err)
+	}
 	want := []call{
 		{"claude", agentInput("CODE PROMPT", pr, "abc", "DESC", "DIFF"), "/t/src", "/t", "code-review", nil, "/skills", "m1"},
 		{"codex", agentInput("SEC PROMPT", pr, "abc", "DESC", "DIFF"), "/t/src", "/t", "security-review", nil, "/skills", "m2"},
 		{"codex", riskInput("RISK PROMPT", pr, "abc", "DESC", "DIFF", pol.Areas, findings), "/t/src", "/t", "risk-assessment", defaultSensitiveAreas, "/skills", "m3"},
+		{"claude", reconciliationInput("REC PROMPT", pr, "abc", "DESC", "DIFF", items), "/t/src", "/t", "reconciliation", nil, "/skills", "m4"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("runner calls = %+v\nwant %+v", got, want)
@@ -529,7 +535,7 @@ func TestNewWorkflowPassesStepConfig(t *testing.T) {
 	if len(res.Findings) != 1 || res.Findings[0].Description != "code-review" || res.Summary != "S" {
 		t.Errorf("findings = %+v", res.Findings)
 	}
-	if w.prepare == nil || w.riskAssessment == nil || w.stepTimeout != stepTimeout {
+	if w.prepare == nil || w.riskAssessment == nil || w.reconciliation == nil || w.stepTimeout != stepTimeout {
 		t.Errorf("workflow not fully built: %+v", w)
 	}
 }
@@ -639,7 +645,7 @@ func TestRunWorkflowPolicyFailures(t *testing.T) {
 		<-ctx.Done()
 		return effectivePolicy{}, ctx.Err()
 	},
-		okPrepare, neverStep(t), neverStep(t), asRisk(neverStep(t)), 10 * time.Millisecond}
+		okPrepare, neverStep(t), neverStep(t), asRisk(neverStep(t)), 10 * time.Millisecond, nil}
 	if st := runWorkflow(context.Background(), pr(1), w); st.FailedStep != "policy" || st.Reason != "timed out after 10ms" {
 		t.Errorf("slow fetch = %+v", st)
 	}

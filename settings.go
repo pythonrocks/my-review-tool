@@ -139,6 +139,7 @@ type settingsInput struct {
 	SkillsDir                                  string // as typed: "" is off, ~ and relative paths are resolved when loading
 	CodeReviewModel, SecurityReviewModel       string // "": the agent's default
 	RiskAssessmentModel                        string
+	Reconciliation, ReconciliationModel        string // the reconciliation step's prompt and model
 }
 
 // fieldError is a save error about one form field ("skills_dir" or "model_<step>"), shown next to that field.
@@ -195,6 +196,7 @@ func (h *configHolder) save(ctx context.Context, in settingsInput) (config, erro
 		{key: "code_review", file: "code-review", text: in.CodeReview, builtin: codeReviewPrompt, model: in.CodeReviewModel, cur: cur.Steps.CodeReview},
 		{key: "security_review", file: "security-review", text: in.SecurityReview, builtin: securityReviewPrompt, model: in.SecurityReviewModel, cur: cur.Steps.SecurityReview},
 		{key: "risk_assessment", file: "risk-assessment", text: in.RiskAssessment, builtin: riskPrompt, model: in.RiskAssessmentModel, cur: cur.Steps.RiskAssessment},
+		{key: "reconciliation", file: "reconciliation", text: in.Reconciliation, builtin: reconciliationPrompt, model: in.ReconciliationModel, cur: cur.Steps.Reconciliation},
 	}
 	pending := map[string][]byte{} // new prompt files by relative path
 	for i := range steps {
