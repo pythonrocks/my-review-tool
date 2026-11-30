@@ -253,7 +253,17 @@ func runAgent(ctx context.Context, agent, input, dir, tmp, step string, areas []
 		cmd.Stdout = &events // its JSONL can exceed maxAgentOutput, and the usage comes last
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.Cancel = func() error {
+		pgid := cmd.Process.Pid
+		go func() { // a process forked during the kill can miss it (macOS): repeat until the group is empty
+			for end := time.Now().Add(agentWaitDelay); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+				if syscall.Kill(-pgid, syscall.SIGKILL) == syscall.ESRCH {
+					return
+				}
+			}
+		}()
+		return syscall.Kill(-pgid, syscall.SIGKILL)
+	}
 	cmd.WaitDelay = agentWaitDelay
 	err := cmd.Run()
 	if ctx.Err() != nil {
