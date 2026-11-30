@@ -46,7 +46,8 @@ func holderFor(t *testing.T, path string) (*configHolder, *fakeRepoView) {
 // unchanged is the input the Settings page sends for cfg when the user changes nothing.
 func unchanged(cfg config) settingsInput {
 	return settingsInput{Repos: cfg.Repositories, CodeReview: cfg.Steps.CodeReview.Prompt,
-		SecurityReview: cfg.Steps.SecurityReview.Prompt, RiskAssessment: cfg.Steps.RiskAssessment.Prompt}
+		SecurityReview: cfg.Steps.SecurityReview.Prompt, RiskAssessment: cfg.Steps.RiskAssessment.Prompt, SkillsDir: cfg.skillsDirRaw,
+		CodeReviewModel: cfg.Steps.CodeReview.Model, SecurityReviewModel: cfg.Steps.SecurityReview.Model, RiskAssessmentModel: cfg.Steps.RiskAssessment.Model}
 }
 
 func decodeJSON(t *testing.T, b []byte) any {
@@ -577,4 +578,83 @@ func TestSaveUpdatesSymlinkedConfigAtTarget(t *testing.T) {
 	}
 	assertNoTemps(t, home)
 	assertNoTemps(t, dotfiles)
+}
+
+func TestSaveSkillsDirAndModels(t *testing.T) {
+	path := writeConfig(t, `{"repositories": ["a/b"], "concurrency": 3, "skip": [{"label": "^wip$"}],
+		"steps": {"code_review": {"agent": "claude", "model": "old", "x_extra": 1}}}`)
+	dir := filepath.Dir(path)
+	os.Mkdir(filepath.Join(dir, "skills"), 0700)
+	h, _ := holderFor(t, path)
+	var applied config
+	h.onApply = func(c config) { applied = c }
+	in := unchanged(h.get())
+	in.SkillsDir, in.CodeReviewModel, in.SecurityReviewModel, in.RiskAssessmentModel = " skills ", "sonnet ", "haiku", "claude-opus-5-5"
+	if _, err := h.saveAndApply(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	var saved struct {
+		SkillsDir   string `json:"skills_dir"`
+		Concurrency int
+		Skip        []map[string]string
+		Steps       map[string]map[string]any
+	}
+	json.Unmarshal([]byte(readFile(t, path)), &saved)
+	if saved.SkillsDir != "skills" || saved.Concurrency != 3 || len(saved.Skip) != 1 || saved.Steps["code_review"]["x_extra"] != 1.0 {
+		t.Errorf("saved %+v", saved)
+	}
+	for step, want := range map[string]string{"code_review": "sonnet", "security_review": "haiku", "risk_assessment": "claude-opus-5-5"} {
+		if got := saved.Steps[step]["model"]; got != want {
+			t.Errorf("%s model = %v, want %q", step, got, want)
+		}
+	}
+	if applied.SkillsDir != filepath.Join(dir, "skills") || applied.skillsDirRaw != "skills" || applied.Steps.SecurityReview.Model != "haiku" || h.get().SkillsDir != applied.SkillsDir {
+		t.Errorf("applied SkillsDir %q (raw %q), models %+v", applied.SkillsDir, applied.skillsDirRaw, applied.Steps)
+	}
+
+	// Empty fields turn skills off and give each step its agent's default.
+	in.SkillsDir, in.CodeReviewModel, in.SecurityReviewModel, in.RiskAssessmentModel = "", " ", "", ""
+	cfg, err := h.saveAndApply(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	json.Unmarshal([]byte(readFile(t, path)), &saved)
+	if saved.SkillsDir != "" || saved.Steps["code_review"]["model"] != "" || !strings.Contains(readFile(t, path), `"skills_dir": ""`) {
+		t.Errorf("saved %+v", saved)
+	}
+	if cfg.SkillsDir != "" || stepModel(cfg.Steps.CodeReview.Agent, cfg.Steps.CodeReview.Model) != "opus" {
+		t.Errorf("SkillsDir %q, code review model %q", cfg.SkillsDir, stepModel(cfg.Steps.CodeReview.Agent, cfg.Steps.CodeReview.Model))
+	}
+}
+
+func TestSaveRefusesBadSkillsDirAndModel(t *testing.T) {
+	const body = `{"repositories": ["a/b"]}`
+	tests := []struct {
+		name, field, want string
+		edit              func(in *settingsInput, dir string)
+	}{
+		{"missing folder", "skills_dir", "skills_dir: stat ", func(in *settingsInput, dir string) { in.SkillsDir = "nope" }},
+		{"file as folder", "skills_dir", "is not a directory", func(in *settingsInput, dir string) { in.SkillsDir = "myreview.json" }},
+		{"model flag", "model_code_review", `code_review model must not start with "-" or contain whitespace or control characters, got "-x"`,
+			func(in *settingsInput, dir string) { in.CodeReviewModel = "-x" }},
+		{"model space", "model_risk_assessment", `risk_assessment model must not start with "-" or contain whitespace or control characters, got "a b"`,
+			func(in *settingsInput, dir string) { in.RiskAssessmentModel = "a b" }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeConfig(t, body)
+			h, _ := holderFor(t, path)
+			in := unchanged(h.get())
+			tc.edit(&in, filepath.Dir(path))
+			_, err := h.save(context.Background(), in)
+			var fe fieldError
+			if !errors.As(err, &fe) || fe.Field != tc.field || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %#v, want field %s with %q", err, tc.field, tc.want)
+			}
+			if got := readFile(t, path); got != body {
+				t.Errorf("config changed to %s", got)
+			}
+			assertNoTemps(t, filepath.Dir(path))
+		})
+	}
 }

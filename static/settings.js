@@ -40,6 +40,21 @@ document.addEventListener("keydown", function (e) {
   e.preventDefault();
   selectTab(tabs[j % n], true);
 });
+// The model fields' placeholder and Claude suggestions follow the checked agent; with none checked the server's stay.
+function syncModels() {
+  var agent = document.querySelector('#agent input[name="agent"]:checked');
+  if (!agent) return;
+  document.querySelectorAll(".model-input").forEach(function (input) {
+    input.placeholder = agent.value === "codex" ? "Codex default" : "opus";
+    if (agent.value === "claude") input.setAttribute("list", "claude-models");
+    else input.removeAttribute("list");
+  });
+}
+document.addEventListener("DOMContentLoaded", syncModels);
+document.addEventListener("htmx:afterSettle", syncModels); // also after the first-launch oob Codex preselect
+document.addEventListener("change", function (e) {
+  if (e.target instanceof Element && e.target.name === "agent") syncModels();
+});
 // Once the user picks an agent, the first-launch oob swap of #agent must not overwrite the choice.
 document.addEventListener("change", function (e) {
   if (e.target instanceof Element && e.target.name === "agent") e.target.closest("#agent").dataset.touched = "1";

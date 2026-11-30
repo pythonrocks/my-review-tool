@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -20,35 +21,37 @@ var settingsTmpl = template.Must(template.New("settings").Parse(settingsHTML))
 
 var cliCheckTimeout = 10 * time.Second // tests shorten it
 
-// settingsStep is one prompt tab; Key is the config key, also used in the form field and the ids.
+// settingsStep is one step's prompt tab and model field; Key is the config key, also used in the form fields and the ids.
 type settingsStep struct {
-	Key, Label, Agent, Prompt string
+	Key, Label, Agent, Prompt, Model string
 }
 
 type settingsData struct {
-	First      bool   // first launch: no config file yet
-	Agent      string // the preselected agent, "" for none
-	Mixed      bool   // the steps use different agents
-	Steps      []settingsStep
-	Repos      []string
-	Error      string // why Save failed
-	ConfigPath string
-	OOB        bool   // the agent section is an htmx out-of-band swap
-	Tab        string // the step key of the selected prompt tab
+	First       bool   // first launch: no config file yet
+	Agent       string // the preselected agent, "" for none
+	Mixed       bool   // the steps use different agents
+	Steps       []settingsStep
+	Repos       []string
+	Error       string // why Save failed
+	ConfigPath  string
+	OOB         bool              // the agent section is an htmx out-of-band swap
+	Tab         string            // the step key of the selected prompt tab
+	SkillsDir   string            // skills_dir as written in the file
+	FieldErrors map[string]string // a save error by form field name
 }
 
 // builtinPrompts are the embedded prompts by step key.
 var builtinPrompts = map[string]string{"code_review": codeReviewPrompt, "security_review": securityReviewPrompt, "risk_assessment": riskPrompt}
 
-// settingsData shows the current config; agent, repos and prompts (by step key) replace its values when not nil,
-// for a re-render of the user's input.
-func (h *configHolder) settingsData(first bool, agent *string, repos []string, prompts map[string]string) settingsData {
+// settingsData shows the current config; agent, repos, skillsDir, and prompts and models (by step key) replace its
+// values when not nil, for a re-render of the user's input.
+func (h *configHolder) settingsData(first bool, agent *string, repos []string, prompts, models map[string]string, skillsDir *string) settingsData {
 	cfg := h.get()
 	s := cfg.Steps
-	d := settingsData{First: first, Tab: "code_review", Repos: cfg.Repositories, ConfigPath: h.path, Steps: []settingsStep{
-		{"code_review", "Code review", s.CodeReview.Agent, s.CodeReview.Prompt},
-		{"security_review", "Security review", s.SecurityReview.Agent, s.SecurityReview.Prompt},
-		{"risk_assessment", "Risk assessment", s.RiskAssessment.Agent, s.RiskAssessment.Prompt},
+	d := settingsData{First: first, Tab: "code_review", Repos: cfg.Repositories, ConfigPath: h.path, SkillsDir: cfg.skillsDirRaw, Steps: []settingsStep{
+		{"code_review", "Code review", s.CodeReview.Agent, s.CodeReview.Prompt, s.CodeReview.Model},
+		{"security_review", "Security review", s.SecurityReview.Agent, s.SecurityReview.Prompt, s.SecurityReview.Model},
+		{"risk_assessment", "Risk assessment", s.RiskAssessment.Agent, s.RiskAssessment.Prompt, s.RiskAssessment.Model},
 	}}
 	if a := s.CodeReview.Agent; a == s.SecurityReview.Agent && a == s.RiskAssessment.Agent {
 		d.Agent = a
@@ -61,9 +64,15 @@ func (h *configHolder) settingsData(first bool, agent *string, repos []string, p
 	if repos != nil {
 		d.Repos = repos
 	}
+	if skillsDir != nil {
+		d.SkillsDir = *skillsDir
+	}
 	for i := range d.Steps {
 		if p, ok := prompts[d.Steps[i].Key]; ok {
 			d.Steps[i].Prompt = p
+		}
+		if m, ok := models[d.Steps[i].Key]; ok {
+			d.Steps[i].Model = m
 		}
 	}
 	return d
@@ -134,7 +143,7 @@ func registerSettings(mux *http.ServeMux, ch *configHolder) {
 	})
 	mux.HandleFunc("GET /settings", func(w http.ResponseWriter, r *http.Request) {
 		html(w)
-		settingsTmpl.Execute(w, ch.settingsData(r.URL.Query().Get("first") == "1", nil, nil, nil))
+		settingsTmpl.Execute(w, ch.settingsData(r.URL.Query().Get("first") == "1", nil, nil, nil, nil, nil))
 	})
 	mux.HandleFunc("GET /static/settings.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
@@ -152,7 +161,7 @@ func registerSettings(mux *http.ServeMux, ch *configHolder) {
 		// First launch: if only Codex is logged in, preselect it. Claude gets its own timeout, not codex's leftover.
 		if name == "codex" && r.URL.Query().Get("first") == "1" && v.State == cliLoggedIn && !claudeLoggedIn(r.Context()) {
 			codex := "codex"
-			d := ch.settingsData(true, &codex, nil, nil)
+			d := ch.settingsData(true, &codex, nil, nil, nil, nil)
 			d.OOB = true
 			v.OOBAgent = &d
 		}
@@ -173,7 +182,9 @@ func registerSettings(mux *http.ServeMux, ch *configHolder) {
 		r.ParseForm()
 		in := settingsInput{Repos: r.PostForm["repo"], Agent: r.PostFormValue("agent"),
 			CodeReview: r.PostFormValue("prompt_code_review"), SecurityReview: r.PostFormValue("prompt_security_review"),
-			RiskAssessment: r.PostFormValue("prompt_risk_assessment")}
+			RiskAssessment: r.PostFormValue("prompt_risk_assessment"), SkillsDir: r.PostFormValue("skills_dir"),
+			CodeReviewModel: r.PostFormValue("model_code_review"), SecurityReviewModel: r.PostFormValue("model_security_review"),
+			RiskAssessmentModel: r.PostFormValue("model_risk_assessment")}
 		_, err := ch.saveAndApply(r.Context(), in)
 		if err == nil {
 			seeOther(w, r, "/")
@@ -186,8 +197,14 @@ func registerSettings(mux *http.ServeMux, ch *configHolder) {
 			repos = []string{}
 		}
 		d := ch.settingsData(r.PostFormValue("first") == "1", &agent, repos,
-			map[string]string{"code_review": in.CodeReview, "security_review": in.SecurityReview, "risk_assessment": in.RiskAssessment})
+			map[string]string{"code_review": in.CodeReview, "security_review": in.SecurityReview, "risk_assessment": in.RiskAssessment},
+			map[string]string{"code_review": in.CodeReviewModel, "security_review": in.SecurityReviewModel, "risk_assessment": in.RiskAssessmentModel},
+			&in.SkillsDir)
 		d.Error = err.Error()
+		var fe fieldError
+		if errors.As(err, &fe) {
+			d.FieldErrors = map[string]string{fe.Field: fe.Error()}
+		}
 		if _, ok := builtinPrompts[r.PostFormValue("tab")]; ok {
 			d.Tab = r.PostFormValue("tab")
 		}
