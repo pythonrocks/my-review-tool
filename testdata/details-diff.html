@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>a/b #3 — myReview</title>
+<link rel="stylesheet" href="/myreview.css">
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"^(400|409|500|502)$","swap":true,"error":true},{"code":"[45]..","swap":false,"error":true}]}'>
+<script src="/static/htmx.min.js" defer></script>
+<script src="/static/details.js" defer></script>
+<script src="/static/links.js" defer></script>
+<script type="module" src="/wails/runtime.js"></script>
+</head>
+<body data-results="c0fbae8f59d58a8c">
+<div class="page">
+<a class="back-link" href="/">Back to the dashboard</a>
+<div class="pr-head">
+<div>
+<h1 class="pr-title"><span class="repo">a/b</span> <span class="num">#3</span> </h1>
+<ul class="meta">
+<li>Author <strong></strong></li>
+<li>Age <strong>27d</strong></li>
+<li>Draft <strong>no</strong></li>
+<li>Reviewed <code class="sha">abc123</code></li>
+<li><span class="badge status-done">done</span></li>
+<li>Status <strong>none</strong></li>
+</ul>
+</div>
+<div class="pr-actions">
+<a class="gh-link" href="">Open on GitHub ↗</a>
+<form method="post" action="/rerun" hx-post="/rerun" hx-swap="none" class="page-action"><input type="hidden" name="repo" value="a/b"><input type="hidden" name="number" value="3"><input type="hidden" name="from" value="details"><button class="btn-sm btn-quiet">Re-run review</button></form>
+</div>
+</div>
+<div id="update-slot" role="status" hx-get="/pr/a/b/3/status?results=c0fbae8f59d58a8c&amp;head=abc123&amp;view=diff" hx-trigger="every 15s" hx-swap="innerHTML"></div>
+<div class="decision-bar">
+<div class="verdict">
+<span class="rec rec-human">Human review required</span>
+<span class="badge risk risk-high">High risk</span>
+<span class="verdict-counts">1 critical, 3 high, 2 low findings · 2 points of interest · 1 security finding</span>
+<span class="progress" id="progress" hx-swap-oob="true">0 of 8 checked</span>
+<div class="verdict-reasons"><span class="text">4 findings at or above the High threshold.</span><span class="text">Touches sensitive areas: auth.</span></div>
+</div>
+<form class="review-controls" hx-get="/pr/a/b/3/review/summary" hx-target="#dialog-slot">
+<fieldset class="seg"><legend class="visually-hidden">Review decision</legend>
+<input type="radio" class="visually-hidden" name="event" value="APPROVE" id="decision-approve"><label for="decision-approve">Approve</label>
+<input type="radio" class="visually-hidden" name="event" value="REQUEST_CHANGES" id="decision-request"><label for="decision-request">Request changes</label>
+<input type="radio" class="visually-hidden" name="event" value="COMMENT" id="decision-comment" checked><label for="decision-comment">Comment</label>
+</fieldset>
+<button id="submit-count" hx-swap-oob="true">Submit review (0)</button>
+</form>
+<div id="pending-error" role="alert"></div>
+</div>
+<nav class="view-tabs">
+<a href="?view=list">What to check <span class="pill pill-quiet">8</span></a>
+<a href="?view=diff" aria-current="page">Diff</a>
+</nav>
+<div class="diff-layout">
+<aside class="file-list">
+<label class="confirm"><input type="checkbox" id="files-with-points"> Files with points only</label>
+<a href="#file-0" title="a.go"><span class="fname">a.go</span><span class="pill pill-quiet">1</span></a>
+<a href="#file-1" title="dir/a b#?%.go"><span class="fname">a b#?%.go</span><span class="pill pill-quiet">2</span></a>
+<a href="#file-2" title="b.go"><span class="fname">b.go</span><span class="pill pill-quiet">3</span></a>
+<a href="#file-3" title="img.png"><span class="fname">img.png</span></a>
+<a href="#file-4" title="big.txt"><span class="fname">big.txt</span></a>
+<a href="#file-5" title="new.go"><span class="fname">new.go</span></a>
+<a href="#file-other" title="Files not in the diff"><span class="fname">Other files</span><span class="pill pill-quiet">2</span></a>
+<span class="label">Points</span>
+<a href="#d-f4"><span class="point-no">1</span> <span class="point-title">Crit title</span><span class="review-mark" data-review-mark="f4"></span></a>
+<a href="#d-f5"><span class="point-no">2</span> <span class="point-title">a9</span><span class="review-mark" data-review-mark="f5"></span></a>
+<a href="#d-f3"><span class="point-no">3</span> <span class="point-title">b3</span><span class="review-mark" data-review-mark="f3"></span></a>
+<a href="#d-f2"><span class="point-no">4</span> <span class="point-title">b20</span><span class="review-mark" data-review-mark="f2"></span></a>
+<a href="#d-f1"><span class="point-no">5</span> <span class="point-title">whole file</span><span class="review-mark" data-review-mark="f1"></span></a>
+<a href="#d-f0"><span class="point-no">6</span> <span class="point-title">sec low</span><span class="review-mark" data-review-mark="f0"></span></a>
+<a href="#d-p0"><span class="point-no">7</span> <span class="point-title">second</span><span class="review-mark" data-review-mark="p0"></span></a>
+<a href="#d-p2"><span class="point-no">8</span> <span class="point-title">First point</span><span class="review-mark" data-review-mark="p2"></span></a>
+</aside>
+<div class="diff-files">
+<section class="diff-file" id="file-0">
+<div class="diff-file-head"><span class="path">a.go</span><span class="stat-add">+1</span><span class="stat-del">−0</span><span class="muted file-status">modified</span></div>
+<div class="code"><div class="code-lines">
+<div class="dl-gap"><button class="link-btn" type="button" hx-get="/pr/a/b/3/diff/expand?path=a.go&from=1&to=4" hx-target="closest .dl-gap" hx-swap="outerHTML">↕ Expand</button></div>
+<div class="dl"><span class="dl-num">5</span><a class="dl-num" href="#" title="Comment on line 5" hx-get="/pr/a/b/3/diff/comment-form?path=a.go&line=5" hx-trigger="click once" hx-target="closest .dl" hx-swap="afterend">5</a><span class="dl-mark"></span><span class="dl-sign"></span><span class="dl-code">c5</span></div>
+<div class="dl del"><span class="dl-num">6</span><span class="dl-num"></span><span class="dl-mark"></span><span class="dl-sign">-</span><span class="dl-code">d6</span></div>
+<div class="dl add"><span class="dl-num"></span><a class="dl-num" href="#" title="Comment on line 6" hx-get="/pr/a/b/3/diff/comment-form?path=a.go&line=6" hx-trigger="click once" hx-target="closest .dl" hx-swap="afterend">6</a><span class="dl-mark"></span><span class="dl-sign">+</span><span class="dl-code">a6</span></div>
+<div class="dl add"><span class="dl-num"></span><a class="dl-num" href="#" title="Comment on line 7" hx-get="/pr/a/b/3/diff/comment-form?path=a.go&line=7" hx-trigger="click once" hx-target="closest .dl" hx-swap="afterend">7</a><span class="dl-mark"></span><span class="dl-sign">+</span><span class="dl-code">a7</span></div>
+<div class="dl"><span class="dl-num">7</span><a class="dl-num" href="#" title="Comment on line 8" hx-get="/pr/a/b/3/diff/comment-form?path=a.go&line=8" hx-trigger="click once" hx-target="closest .dl" hx-swap="afterend">8</a><span class="dl-mark"></span><span class="dl-sign"></span><span class="dl-code">c8</span></div>
+<div class="dl"><span class="dl-num">8</span><a class="dl-num" href="#" title="Comment on line 9" hx-get="/pr/a/b/3/diff/comment-form?path=a.go&line=9" hx-trigger="click once" hx-target="closest .dl" hx-swap="afterend">9</a><span class="dl-mark"><a class="mark" href="#d-f5" title="Point 2: a9">2<span class="review-mark" data-review-mark="f5"></span></a></span><span class="dl-sign"></span><span class="dl-code">c9</span></div>
+<div class="inline point" id="d-f5"><input type="checkbox" class="point-check" id="chk-f5" aria-label="Mark point 2 as checked" hx-post="/pr/a/b/3/points/f5/checked" hx-vals='{"checked": "1"}' hx-swap="outerHTML"><details hx-get="/pr/a/b/3/points/f5?view=diff" hx-trigger="toggle once" hx-target="find .point-body" hx-swap="outerHTML"><summary class="point-toggle"><span class="point-no">2</span><span class="point-kind"><span class="badge sev-high">High</span></span><span class="point-title" title="a9">a9</span><span class="point-loc" title="a.go:9"><span>a.go</span><span>:9</span></span><span class="point-meta"><span class="review-mark" data-review-mark="f5"></span><span class="state state-suggestion" id="state-f5" hx-swap-oob="true">Suggestion</span></span><span class="chev"></span></summary>
+<div class="point-body">
+<div class="point-tools"><span class="muted">Code review</span><span class="tip"><button type="button" class="tip-btn" aria-label="Issue description" aria-describedby="tip-i-f5">ⓘ</button><span role="tooltip" tabindex="0" id="tip-i-f5">a9</span></span><span class="tip"><button type="button" class="tip-btn" data-restore="ta-f5" aria-label="Restore the AI reviewer's comment" aria-describedby="tip-r-f5">↺</button><span role="tooltip" tabindex="0" id="tip-r-f5">a9</span></span></div>
+<div class="point-links"><a href="/pr/a/b/3?view=diff&point=f5#d-f5">Open in diff →</a><a class="loc" href="https://github.com/a/b/blob/abc123/a.go#L9">a.go:9</a><span class="sep"></span><a class="point-nav" href="#d-f4">← Previous</a><a class="point-nav" href="#d-f3">Next →</a></div>
+<div class="editor">
+<label class="label" for="ta-f5">Your comment on a.go:9</label>
+<textarea id="ta-f5" name="text" rows="6" hx-put="/pr/a/b/3/drafts/f5" hx-trigger="input changed delay:800ms" hx-target="#es-f5" hx-swap="outerHTML">
+a9</textarea>
+<div class="editor-actions" id="ea-f5"><button class="btn-sm" type="button" hx-post="/pr/a/b/3/drafts/f5/include" hx-vals='{"include": "1"}' hx-target="#ea-f5" hx-swap="outerHTML">Add to review</button>
+<span class="editor-status" id="es-f5"></span></div>
+</div>
+</div></details></div>
+<div class="dl-gap"><button class="link-btn" type="button" hx-get="/pr/a/b/3/diff/expand?path=a.go&from=10&to=20" hx-target="closest .dl-gap" hx-swap="outerHTML">↕ Expand</button></div>
+<div class="dl"><span class="dl-num">20</span><a class="dl-num" href="#" title="Comment on line 21" hx-get="/pr/a/b/3/diff/comment-form?path=a.go&line=21" hx-trigger="click once" hx-target="closest .dl" hx-swap="afterend">21</a><span class="dl-mark"></span><span class="dl-sign"></span><span class="dl-code">c21</span></div>
+<div class="dl add"><span class="dl-num"></span><a class="dl-num" href="#" title="Comment on line 22" hx-get="/pr/a/b/3/diff/comment-form?path=a.go&line=22" hx-trigger="click once" hx-target="closest .dl" hx-swap="afterend">22</a><span class="dl-mark"></span><span class="dl-sign">+</span><span class="dl-code">&lt;script&gt;alert(1)&lt;/script&gt;</span></div>
+<div class="dl"><span class="dl-num">21</span><a class="dl-num" href="#" title="Comment on line 23" hx-get="/pr/a/b/3/diff/comment-form?path=a.go&line=23" hx-trigger="click once" hx-target="closest .dl" hx-swap="afterend">23</a><span class="dl-mark"></span><span class="dl-sign"></span><span class="dl-code">c23</span></div>
+<div class="dl-gap"><button class="link-btn" type="button" hx-get="/pr/a/b/3/diff/expand?path=a.go&from=24&to=0" hx-target="closest .dl-gap" hx-swap="outerHTML">↕ Expand</button></div>
+</div></div>
+</section>
+<section class="diff-file" id="file-1">
+<div class="diff-file-head"><span class="path">old/x.go → dir/a b#?%.go</span><span class="stat-add">+1</span><span class="stat-del">−0</span><span class="muted file-status">renamed</span></div>
+<div class="code"><div class="code-lines">
+<div class="dl-gap"><button class="link-btn" type="button" hx-get="/pr/a/b/3/diff/expand?path=dir%2Fa&#43;b%23%3F%25.go&from=1&to=6" hx-target="closest .dl-gap" hx-swap="outerHTML">↕ Expand</button></div>
+<div class="dl del"><span class="dl-num">7</span><span class="dl-num"></span><span class="dl-mark"></span><span class="dl-sign">-</span><span class="dl-code">x</span></div>
+<div class="dl add"><span class="dl-num"></span><a class="dl-num" href="#" title="Comment on line 7" hx-get="/pr/a/b/3/diff/comment-form?path=dir%2Fa&#43;b%23%3F%25.go&line=7" hx-trigger="click once" hx-target="closest .dl" hx-swap="afterend">7</a><span class="dl-mark"><a class="mark" href="#d-f4" title="Point 1: Crit title">1<span class="review-mark" data-review-mark="f4"></span></a><a class="mark" href="#d-p2" title="Point 8: First point">8<span class="review-mark" data-review-mark="p2"></span></a></span><span class="dl-sign">+</span><span class="dl-code">y</span></div>
+<div class="inline point" id="d-f4"><input type="checkbox" class="point-check" id="chk-f4" aria-label="Mark point 1 as checked" hx-post="/pr/a/b/3/points/f4/checked" hx-vals='{"checked": "1"}' hx-swap="outerHTML"><details hx-get="/pr/a/b/3/points/f4?view=diff" hx-trigger="toggle once" hx-target="find .point-body" hx-swap="outerHTML"><summary class="point-toggle"><span class="point-no">1</span><span class="point-kind"><span class="badge sev-critical">Critical</span><span class="badge plain tag">security</span><span class="badge plain tag">bug</span></span><span class="point-title" title="Crit title">Crit title</span><span class="point-loc" title="dir/a b#?%.go:7"><span>dir/a b#?%.go</span><span>:7</span></span><span class="point-meta"><span class="review-mark" data-review-mark="f4"></span><span class="state state-suggestion" id="state-f4" hx-swap-oob="true">Suggestion</span></span><span class="chev"></span></summary>
+<div class="point-body">
+<div class="point-tools"><span class="muted">Code review</span><span class="tip"><button type="button" class="tip-btn" aria-label="Issue description" aria-describedby="tip-i-f4">ⓘ</button><span role="tooltip" tabindex="0" id="tip-i-f4">crit
+second line</span></span><span class="tip"><button type="button" class="tip-btn" data-restore="ta-f4" aria-label="Restore the AI reviewer's comment" aria-describedby="tip-r-f4">↺</button><span role="tooltip" tabindex="0" id="tip-r-f4">Please fix crit.</span></span></div>
+<div class="point-links"><a href="/pr/a/b/3?view=diff&point=f4#d-f4">Open in diff →</a><a class="loc" href="https://github.com/a/b/blob/abc123/dir/a%20b%23%3F%25.go#L7">dir/a b#?%.go:7</a><span class="sep"></span><a class="point-nav" href="#d-f5">Next →</a></div>
+<div class="editor">
+<label class="label" for="ta-f4">Your comment on dir/a b#?%.go:7</label>
+<textarea id="ta-f4" name="text" rows="6" hx-put="/pr/a/b/3/drafts/f4" hx-trigger="input changed delay:800ms" hx-target="#es-f4" hx-swap="outerHTML">
+Please fix crit.</textarea>
+<div class="editor-actions" id="ea-f4"><button class="btn-sm" type="button" hx-post="/pr/a/b/3/drafts/f4/include" hx-vals='{"include": "1"}' hx-target="#ea-f4" hx-swap="outerHTML">Add to review</button>
+<span class="editor-status" id="es-f4"></span></div>
+</div>
+</div></details></div>
+<div class="inline point" id="d-p2"><input type="checkbox" class="point-check" id="chk-p2" aria-label="Mark point 8 as checked" hx-post="/pr/a/b/3/points/p2/checked" hx-vals='{"checked": "1"}' hx-swap="outerHTML"><details hx-get="/pr/a/b/3/points/p2?view=diff" hx-trigger="toggle once" hx-target="find .point-body" hx-swap="outerHTML"><summary class="point-toggle"><span class="point-no">8</span><span class="point-kind"><span class="badge plain kind-point">Point</span></span><span class="point-title" title="First point">First point</span><span class="point-loc" title="dir/a b#?%.go:7"><span>dir/a b#?%.go</span><span>:7</span></span><span class="point-meta"><span class="review-mark" data-review-mark="p2"></span><span class="state state-suggestion" id="state-p2" hx-swap-oob="true">Suggestion</span></span><span class="chev"></span></summary>
+<div class="point-body">
+<div class="point-tools"><span class="tip"><button type="button" class="tip-btn" aria-label="Issue description" aria-describedby="tip-i-p2">ⓘ</button><span role="tooltip" tabindex="0" id="tip-i-p2">first</span></span><span class="tip"><button type="button" class="tip-btn" data-restore="ta-p2" aria-label="Restore the AI reviewer's comment" aria-describedby="tip-r-p2">↺</button><span role="tooltip" tabindex="0" id="tip-r-p2">Why first?</span></span></div>
+<div class="point-links"><a href="/pr/a/b/3?view=diff&point=p2#d-p2">Open in diff →</a><a class="loc" href="https://github.com/a/b/blob/abc123/dir/a%20b%23%3F%25.go#L7">dir/a b#?%.go:7</a><span class="sep"></span><a class="point-nav" href="#d-p0">← Previous</a></div>
+<div class="editor">
+<label class="label" for="ta-p2">Your comment on dir/a b#?%.go:7</label>
+<textarea id="ta-p2" name="text" rows="6" hx-put="/pr/a/b/3/drafts/p2" hx-trigger="input changed delay:800ms" hx-target="#es-p2" hx-swap="outerHTML">
+Why first?</textarea>
+<div class="editor-actions" id="ea-p2"><button class="btn-sm" type="button" hx-post="/pr/a/b/3/drafts/p2/include" hx-vals='{"include": "1"}' hx-target="#ea-p2" hx-swap="outerHTML">Add to review</button>
+<span class="editor-status" id="es-p2"></span></div>
+</div>
+</div></details></div>
+<div class="dl-gap"><button class="link-btn" type="button" hx-get="/pr/a/b/3/diff/expand?path=dir%2Fa&#43;b%23%3F%25.go&from=8&to=0" hx-target="closest .dl-gap" hx-swap="outerHTML">↕ Expand</button></div>
+</div></div>
+</section>
+<section class="diff-file" id="file-2">
+<div class="diff-file-head"><span class="path">b.go</span><span class="stat-add">+1</span><span class="stat-del">−0</span><span class="muted file-status">removed</span></div>
+<div class="file-threads">
+<span class="label">Not on a diff line</span>
+<div class="inline point" id="d-f3"><input type="checkbox" class="point-check" id="chk-f3" aria-label="Mark point 3 as checked" hx-post="/pr/a/b/3/points/f3/checked" hx-vals='{"checked": "1"}' hx-swap="outerHTML"><details hx-get="/pr/a/b/3/points/f3?view=diff" hx-trigger="toggle once" hx-target="find .point-body" hx-swap="outerHTML"><summary class="point-toggle"><span class="point-no">3</span><span class="point-kind"><span class="badge sev-high">High</span></span><span class="point-title" title="b3">b3</span><span class="point-loc" title="b.go:3"><span>b.go</span><span>:3</span></span><span class="point-meta"><span class="review-mark" data-review-mark="f3"></span><span class="state state-suggestion" id="state-f3" hx-swap-oob="true">Suggestion</span></span><span class="chev"></span></summary>
+<div class="point-body">
+<div class="point-tools"><span class="muted">Code review</span><span class="tip"><button type="button" class="tip-btn" aria-label="Issue description" aria-describedby="tip-i-f3">ⓘ</button><span role="tooltip" tabindex="0" id="tip-i-f3">b3</span></span><span class="tip"><button type="button" class="tip-btn" data-restore="ta-f3" aria-label="Restore the AI reviewer's comment" aria-describedby="tip-r-f3">↺</button><span role="tooltip" tabindex="0" id="tip-r-f3">b3</span></span></div>
+<div class="point-links"><a href="/pr/a/b/3?view=diff&point=f3#d-f3">Open in diff →</a><a class="loc" href="https://github.com/a/b/blob/abc123/b.go#L3">b.go:3</a><span class="sep"></span><a class="point-nav" href="#d-f5">← Previous</a><a class="point-nav" href="#d-f2">Next →</a></div>
+<div class="editor">
+<label class="label" for="ta-f3">Your comment on b.go:3</label>
+<textarea id="ta-f3" name="text" rows="6" hx-put="/pr/a/b/3/drafts/f3" hx-trigger="input changed delay:800ms" hx-target="#es-f3" hx-swap="outerHTML">
+b3</textarea>
+<div class="editor-actions" id="ea-f3"><button class="btn-sm" type="button" hx-post="/pr/a/b/3/drafts/f3/include" hx-vals='{"include": "1"}' hx-target="#ea-f3" hx-swap="outerHTML">Add to review</button>
+<span class="editor-status" id="es-f3"></span></div>
+</div>
+</div></details></div>
+<div class="inline point" id="d-f2"><input type="checkbox" class="point-check" id="chk-f2" aria-label="Mark point 4 as checked" hx-post="/pr/a/b/3/points/f2/checked" hx-vals='{"checked": "1"}' hx-swap="outerHTML"><details hx-get="/pr/a/b/3/points/f2?view=diff" hx-trigger="toggle once" hx-target="find .point-body" hx-swap="outerHTML"><summary class="point-toggle"><span class="point-no">4</span><span class="point-kind"><span class="badge sev-high">High</span></span><span class="point-title" title="b20">b20</span><span class="point-loc" title="b.go:20"><span>b.go</span><span>:20</span></span><span class="point-meta"><span class="review-mark" data-review-mark="f2"></span><span class="state state-suggestion" id="state-f2" hx-swap-oob="true">Suggestion</span></span><span class="chev"></span></summary>
+<div class="point-body">
+<div class="point-tools"><span class="muted">Code review</span><span class="tip"><button type="button" class="tip-btn" aria-label="Issue description" aria-describedby="tip-i-f2">ⓘ</button><span role="tooltip" tabindex="0" id="tip-i-f2">b20</span></span><span class="tip"><button type="button" class="tip-btn" data-restore="ta-f2" aria-label="Restore the AI reviewer's comment" aria-describedby="tip-r-f2">↺</button><span role="tooltip" tabindex="0" id="tip-r-f2">b20</span></span></div>
+<div class="point-links"><a href="/pr/a/b/3?view=diff&point=f2#d-f2">Open in diff →</a><a class="loc" href="https://github.com/a/b/blob/abc123/b.go#L20">b.go:20</a><span class="sep"></span><a class="point-nav" href="#d-f3">← Previous</a><a class="point-nav" href="#d-f1">Next →</a></div>
+<div class="editor">
+<label class="label" for="ta-f2">Your comment on b.go:20</label>
+<textarea id="ta-f2" name="text" rows="6" hx-put="/pr/a/b/3/drafts/f2" hx-trigger="input changed delay:800ms" hx-target="#es-f2" hx-swap="outerHTML">
+b20</textarea>
+<div class="editor-actions" id="ea-f2"><button class="btn-sm" type="button" hx-post="/pr/a/b/3/drafts/f2/include" hx-vals='{"include": "1"}' hx-target="#ea-f2" hx-swap="outerHTML">Add to review</button>
+<span class="editor-status" id="es-f2"></span></div>
+</div>
+</div></details></div>
+<div class="inline point" id="d-f1"><input type="checkbox" class="point-check" id="chk-f1" aria-label="Mark point 5 as checked" hx-post="/pr/a/b/3/points/f1/checked" hx-vals='{"checked": "1"}' hx-swap="outerHTML"><details hx-get="/pr/a/b/3/points/f1?view=diff" hx-trigger="toggle once" hx-target="find .point-body" hx-swap="outerHTML"><summary class="point-toggle"><span class="point-no">5</span><span class="point-kind"><span class="badge sev-low">Low</span></span><span class="point-title" title="whole file">whole file</span><span class="point-loc" title="b.go"><span>b.go</span></span><span class="point-meta"><span class="review-mark" data-review-mark="f1"></span><span class="state state-suggestion" id="state-f1" hx-swap-oob="true">Suggestion</span></span><span class="chev"></span></summary>
+<div class="point-body">
+<div class="point-tools"><span class="muted">Code review</span><span class="tip"><button type="button" class="tip-btn" aria-label="Issue description" aria-describedby="tip-i-f1">ⓘ</button><span role="tooltip" tabindex="0" id="tip-i-f1">whole file</span></span><span class="tip"><button type="button" class="tip-btn" data-restore="ta-f1" aria-label="Restore the AI reviewer's comment" aria-describedby="tip-r-f1">↺</button><span role="tooltip" tabindex="0" id="tip-r-f1">whole file</span></span></div>
+<div class="point-links"><a href="/pr/a/b/3?view=diff&point=f1#d-f1">Open in diff →</a><a class="loc" href="https://github.com/a/b/blob/abc123/b.go">b.go</a><span class="sep"></span><a class="point-nav" href="#d-f2">← Previous</a><a class="point-nav" href="#d-f0">Next →</a></div>
+<div class="editor">
+<label class="label" for="ta-f1">Your comment on b.go</label>
+<textarea id="ta-f1" name="text" rows="6" hx-put="/pr/a/b/3/drafts/f1" hx-trigger="input changed delay:800ms" hx-target="#es-f1" hx-swap="outerHTML">
+whole file</textarea>
+<div class="editor-actions" id="ea-f1"><button class="btn-sm" type="button" hx-post="/pr/a/b/3/drafts/f1/include" hx-vals='{"include": "1"}' hx-target="#ea-f1" hx-swap="outerHTML">Add to review</button>
+<span class="editor-status" id="es-f1"></span></div>
+</div>
+</div></details></div>
+</div>
+<div class="code"><div class="code-lines">
+<div class="dl del"><span class="dl-num">1</span><span class="dl-num"></span><span class="dl-mark"></span><span class="dl-sign">-</span><span class="dl-code">a</span></div>
+<div class="dl del"><span class="dl-num">2</span><span class="dl-num"></span><span class="dl-mark"></span><span class="dl-sign">-</span><span class="dl-code">b</span></div>
+<div class="dl del"><span class="dl-num">3</span><span class="dl-num"></span><span class="dl-mark"></span><span class="dl-sign">-</span><span class="dl-code">c</span></div>
+</div></div>
+</section>
+<section class="diff-file" id="file-3">
+<div class="diff-file-head"><span class="path">img.png</span><span class="stat-add">+1</span><span class="stat-del">−0</span><span class="muted file-status">modified</span></div>
+<p class="diff-note muted">Diff not available (binary or too large on GitHub)</p>
+</section>
+<section class="diff-file" id="file-4">
+<div class="diff-file-head"><span class="path">big.txt</span><span class="stat-add">+1</span><span class="stat-del">−0</span><span class="muted file-status">modified</span></div>
+<p class="diff-note muted">Diff not available (over 128 KiB)</p>
+</section>
+<section class="diff-file" id="file-5">
+<div class="diff-file-head"><span class="path">new.go</span><span class="stat-add">+1</span><span class="stat-del">−0</span><span class="muted file-status">added</span></div>
+<div class="code"><div class="code-lines">
+<div class="dl add"><span class="dl-num"></span><a class="dl-num" href="#" title="Comment on line 1" hx-get="/pr/a/b/3/diff/comment-form?path=new.go&line=1" hx-trigger="click once" hx-target="closest .dl" hx-swap="afterend">1</a><span class="dl-mark"></span><span class="dl-sign">+</span><span class="dl-code">a</span></div>
+<div class="dl add"><span class="dl-num"></span><a class="dl-num" href="#" title="Comment on line 2" hx-get="/pr/a/b/3/diff/comment-form?path=new.go&line=2" hx-trigger="click once" hx-target="closest .dl" hx-swap="afterend">2</a><span class="dl-mark"></span><span class="dl-sign">+</span><span class="dl-code">b</span></div>
+</div></div>
+</section>
+<section class="diff-file" id="file-other">
+<div class="diff-file-head"><span class="path">Other files</span></div>
+<div class="file-threads">
+<code>z.go</code>
+<div class="inline point" id="d-p0"><input type="checkbox" class="point-check" id="chk-p0" aria-label="Mark point 7 as checked" hx-post="/pr/a/b/3/points/p0/checked" hx-vals='{"checked": "1"}' hx-swap="outerHTML"><details hx-get="/pr/a/b/3/points/p0?view=diff" hx-trigger="toggle once" hx-target="find .point-body" hx-swap="outerHTML"><summary class="point-toggle"><span class="point-no">7</span><span class="point-kind"><span class="badge plain kind-point">Point</span></span><span class="point-title" title="second">second</span><span class="point-loc" title="z.go"><span>z.go</span></span><span class="point-meta"><span class="review-mark" data-review-mark="p0"></span><span class="state state-suggestion" id="state-p0" hx-swap-oob="true">Suggestion</span></span><span class="chev"></span></summary>
+<div class="point-body">
+<div class="point-tools"><span class="tip"><button type="button" class="tip-btn" aria-label="Issue description" aria-describedby="tip-i-p0">ⓘ</button><span role="tooltip" tabindex="0" id="tip-i-p0">second</span></span><span class="tip"><button type="button" class="tip-btn" data-restore="ta-p0" aria-label="Restore the AI reviewer's comment" aria-describedby="tip-r-p0">↺</button><span role="tooltip" tabindex="0" id="tip-r-p0">second</span></span></div>
+<div class="point-links"><a href="/pr/a/b/3?view=diff&point=p0#d-p0">Open in diff →</a><a class="loc" href="https://github.com/a/b/blob/abc123/z.go">z.go</a><span class="sep"></span><a class="point-nav" href="#d-f0">← Previous</a><a class="point-nav" href="#d-p2">Next →</a></div>
+<div class="editor">
+<label class="label" for="ta-p0">Your comment on z.go</label>
+<textarea id="ta-p0" name="text" rows="6" hx-put="/pr/a/b/3/drafts/p0" hx-trigger="input changed delay:800ms" hx-target="#es-p0" hx-swap="outerHTML">
+second</textarea>
+<div class="editor-actions" id="ea-p0"><button class="btn-sm" type="button" hx-post="/pr/a/b/3/drafts/p0/include" hx-vals='{"include": "1"}' hx-target="#ea-p0" hx-swap="outerHTML">Add to review</button>
+<span class="editor-status" id="es-p0"></span></div>
+</div>
+</div></details></div>
+<div class="code"><div class="code-lines">
+<div class="dl-label">Not changed in this PR</div>
+<div class="dl unchanged"><span class="dl-num">1</span><span class="dl-num">1</span><span class="dl-mark"><a class="mark" href="#d-f0" title="Point 6: sec low">6<span class="review-mark" data-review-mark="f0"></span></a></span><span class="dl-sign"></span><span class="dl-code">&lt;script&gt;x&lt;/script&gt;</span></div>
+<div class="inline point" id="d-f0"><input type="checkbox" class="point-check" id="chk-f0" aria-label="Mark point 6 as checked" hx-post="/pr/a/b/3/points/f0/checked" hx-vals='{"checked": "1"}' hx-swap="outerHTML"><details hx-get="/pr/a/b/3/points/f0?view=diff" hx-trigger="toggle once" hx-target="find .point-body" hx-swap="outerHTML"><summary class="point-toggle"><span class="point-no">6</span><span class="point-kind"><span class="badge sev-low">Low</span></span><span class="point-title" title="sec low">sec low</span><span class="point-loc" title="z.go:1"><span>z.go</span><span>:1</span></span><span class="point-meta"><span class="review-mark" data-review-mark="f0"></span><span class="state state-suggestion" id="state-f0" hx-swap-oob="true">Suggestion</span></span><span class="chev"></span></summary>
+<div class="point-body">
+<div class="point-tools"><span class="muted">Security review</span><span class="tip"><button type="button" class="tip-btn" aria-label="Issue description" aria-describedby="tip-i-f0">ⓘ</button><span role="tooltip" tabindex="0" id="tip-i-f0">sec low</span></span><span class="tip"><button type="button" class="tip-btn" data-restore="ta-f0" aria-label="Restore the AI reviewer's comment" aria-describedby="tip-r-f0">↺</button><span role="tooltip" tabindex="0" id="tip-r-f0">sec low</span></span></div>
+<div class="point-links"><a href="/pr/a/b/3?view=diff&point=f0#d-f0">Open in diff →</a><a class="loc" href="https://github.com/a/b/blob/abc123/z.go#L1">z.go:1</a><span class="sep"></span><a class="point-nav" href="#d-f1">← Previous</a><a class="point-nav" href="#d-p0">Next →</a></div>
+<div class="editor">
+<label class="label" for="ta-f0">Your comment on z.go:1</label>
+<textarea id="ta-f0" name="text" rows="6" hx-put="/pr/a/b/3/drafts/f0" hx-trigger="input changed delay:800ms" hx-target="#es-f0" hx-swap="outerHTML">
+sec low</textarea>
+<div class="editor-actions" id="ea-f0"><button class="btn-sm" type="button" hx-post="/pr/a/b/3/drafts/f0/include" hx-vals='{"include": "1"}' hx-target="#ea-f0" hx-swap="outerHTML">Add to review</button>
+<span class="editor-status" id="es-f0"></span></div>
+</div>
+</div></details></div>
+<div class="dl unchanged"><span class="dl-num">2</span><span class="dl-num">2</span><span class="dl-mark"></span><span class="dl-sign"></span><span class="dl-code">L2</span></div>
+<div class="dl unchanged"><span class="dl-num">3</span><span class="dl-num">3</span><span class="dl-mark"></span><span class="dl-sign"></span><span class="dl-code">L3</span></div>
+<div class="dl unchanged"><span class="dl-num">4</span><span class="dl-num">4</span><span class="dl-mark"></span><span class="dl-sign"></span><span class="dl-code">L4</span></div>
+</div></div>
+</div>
+</section>
+</div>
+</div>
+
+<div id="dialog-slot"></div>
+</div>
+</body>
+</html>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

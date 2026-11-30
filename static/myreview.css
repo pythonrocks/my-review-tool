@@ -409,6 +409,8 @@ details.post .alert { margin: 0; }
 .point-check { position: absolute; top: 12px; left: 20px; }
 .point:has(> .point-check) .point-toggle { padding-left: 48px; }
 .point-body { display: grid; gap: var(--s4); padding: 2px var(--s6) 20px 52px; }
+.merged ul { margin: var(--s3) 0 0; padding-left: var(--s6); display: grid; gap: var(--s3); font-size: 13px; }
+.merged p { margin: 2px 0 0; }
 .point-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); font-size: 13px; }
 /* hover/focus tooltips; the height cap keeps a tooltip inside its own point body, so .panel.flush, .diff-file
    (overflow: hidden) and .code (overflow-x: auto) do not clip it on the last point. The 4px gap under the icon is

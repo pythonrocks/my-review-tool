@@ -61,10 +61,10 @@ type mergeGroup struct {
 	Steps            []string   `json:"steps"`
 }
 
-// reconciliationItems lists the rows of st's "What to check" list, as checkItems builds them, for the agent.
+// reconciliationItems lists the rows of st's "What to check" list before merging (listedItems), for the agent.
 func reconciliationItems(st jobStatus) []reconciliationItem {
 	var items []reconciliationItem
-	for _, it := range checkItems(newReport("", 0, st), st, pendingPR{}) {
+	for _, it := range listedItems(newReport("", 0, st), st) {
 		items = append(items, reconciliationItem{ID: it.ID, Step: cmp.Or(it.Finding.Step, "risk assessment"), Severity: it.Finding.Severity,
 			File: it.File, Line: it.Line, Title: it.Title, Description: it.Text, SuggestedComment: it.Comment,
 			Tags: append([]string{}, it.Finding.Tags...)})

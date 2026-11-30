@@ -194,6 +194,9 @@ type checkItem struct {
 	// The GitHub threads on the row's line (list view only) and the number of comments in the unresolved ones.
 	Threads      []threadView
 	OpenComments int
+	// A merge group's row (g<index in Review.Groups>): the group, and its members' rows in list order.
+	Group  *mergeGroup
+	Merged []checkItem
 }
 
 // threadView is the "thread" block: a GitHub review thread of PR Repo#Number with your pending reply.
@@ -289,9 +292,9 @@ func fromFinding(p pointOfInterest, findings []taggedFinding) bool {
 	})
 }
 
-// checkItems is the "What to check" list: every finding in report order, then the points of interest
-// in decision order without those generated from a finding, numbered from 1, with the pending review p.
-func checkItems(r report, st jobStatus, p pendingPR) []checkItem {
+// listedItems are the rows before merging: every finding in report order, then the points of interest in
+// decision order without those generated from a finding.
+func listedItems(r report, st jobStatus) []checkItem {
 	var items []checkItem
 	for _, f := range r.Findings {
 		items = append(items, findingItem(r, f))
@@ -301,6 +304,63 @@ func checkItems(r report, st jobStatus, p pendingPR) []checkItem {
 			items = append(items, pointItem(r, i, p))
 		}
 	}
+	return items
+}
+
+// groupItem is merge group i of st as a row at its primary location, with its members from rows (listedItems).
+// Its Finding carries the group's severity and tags, with step "reconciliation".
+func groupItem(r report, st jobStatus, i int, rows []checkItem) checkItem {
+	g := st.Groups[i]
+	it := checkItem{ID: fmt.Sprintf("g%d", i), File: g.File, Line: g.Line, Text: g.Description,
+		Title: cmp.Or(g.Title, shortTitle(g.Description)), Comment: cmp.Or(g.SuggestedComment, g.Description), Report: r,
+		Finding: reportFinding{taggedFinding{Step: "reconciliation", finding: finding{Severity: g.Severity, File: g.File, Line: g.Line,
+			Description: g.Description, Title: g.Title, SuggestedComment: g.SuggestedComment, Tags: g.Tags}}, -1}, Group: &g}
+	for _, row := range rows {
+		if slices.Contains(g.Members, row.ID) {
+			it.Merged = append(it.Merged, row)
+		}
+	}
+	return it
+}
+
+// mergedItems puts st's group rows in place of their members in rows (listedItems): a group with a severity
+// among the findings by compareFindings, a group of points only at its first member's position.
+func mergedItems(r report, st jobStatus, rows []checkItem) []checkItem {
+	if len(st.Groups) == 0 {
+		return rows
+	}
+	group := map[string]int{} // member id -> group index
+	for i, g := range st.Groups {
+		for _, id := range g.Members {
+			group[id] = i
+		}
+	}
+	var findings, points []checkItem
+	placed := map[int]bool{}
+	for i, g := range st.Groups {
+		if g.Severity != "" {
+			findings, placed[i] = append(findings, groupItem(r, st, i, rows)), true
+		}
+	}
+	for _, row := range rows {
+		gi, member := group[row.ID]
+		switch {
+		case !member && row.Finding.Severity != "":
+			findings = append(findings, row)
+		case !member:
+			points = append(points, row)
+		case !placed[gi]:
+			points, placed[gi] = append(points, groupItem(r, st, gi, rows)), true
+		}
+	}
+	slices.SortStableFunc(findings, func(a, b checkItem) int { return compareFindings(a.Finding.taggedFinding, b.Finding.taggedFinding) })
+	return append(findings, points...)
+}
+
+// checkItems is the "What to check" list: listedItems with merge groups in place of their members,
+// numbered from 1, with the pending review p.
+func checkItems(r report, st jobStatus, p pendingPR) []checkItem {
+	items := mergedItems(r, st, listedItems(r, st))
 	for i := range items {
 		items[i].No = i + 1
 		items[i] = withPending(items[i], p, st.HeadSHA)
@@ -350,7 +410,7 @@ func commentItems(r report, p pendingPR, commit string) []checkItem {
 	return out
 }
 
-// lookupItem resolves a point id (f<i> or p<i>, i a canonical non-negative integer in range) of a done result,
+// lookupItem resolves a point id (f<i>, p<i> or g<i>, i a canonical non-negative integer in range) of a done result,
 // or a line comment id (c<n>) of a draft in p made on the result's commit.
 func lookupItem(r report, st jobStatus, p pendingPR, id string) (checkItem, bool) {
 	if commentNo(id) > 0 {
@@ -372,12 +432,15 @@ func lookupItem(r report, st jobStatus, p pendingPR, id string) (checkItem, bool
 		return findingItem(r, reportFinding{st.Findings[i], i}), true
 	case id[0] == 'p' && i < len(st.Points):
 		return pointItem(r, i, st.Points[i]), true
+	case id[0] == 'g' && i < len(st.Groups):
+		return groupItem(r, st, i, listedItems(r, st)), true
 	}
 	return checkItem{}, false
 }
 
 // newReviewRecord counts a review of pr on commit sending drafts and replies, with st's rows items
-// (nil without a done result). A row's step is its finding's, or "risk assessment" for a point of interest.
+// (nil without a done result). A row's step is its finding's ("reconciliation" for a group), or "risk assessment"
+// for a point of interest.
 func newReviewRecord(pr pullRequest, commit, event string, st jobStatus, known bool, pend pendingPR, items []checkItem, drafts []pendingDraft, replies int) reviewRecord {
 	r := reviewRecord{Repo: pr.Repo, Number: pr.Number, HeadSHA: commit, Event: event, OpenedAt: pend.OpenedAt, Total: len(items), Replies: replies}
 	if known && st.Status == statusDone {
@@ -1314,7 +1377,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		if known && st.Status == statusDone {
 			d.CheckedN, d.InReview = pendingCounts(slices.Concat(d.Items, d.Comments))
 			d.InReview += len(pend.Replies)
-			d.Counts = verdictCounts(st.Findings, len(d.Items)-len(st.Findings))
+			d.Counts = verdictCounts(st.Findings, len(listedItems(newReport(pr.Repo, pr.Number, st), st))-len(st.Findings)) // the original items, before merging
 			d.Reasons = verdictReasons(st.Rationale)
 			sum := strings.TrimSpace(st.Summary)
 			d.LongSummary = strings.Count(sum, "\n") >= 2 || utf8.RuneCountInString(sum) > 240
