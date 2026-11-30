@@ -34,7 +34,7 @@ Saving writes the config file with mode 0600 through a temp file and a rename (a
 
 A prompt equal to the built-in one is saved as `prompt_file: ""`, so later built-in improvements apply. An unchanged custom prompt keeps its `prompt_file`. An edited prompt is written to `prompts/<code-review|security-review|risk-assessment>.md` next to the config file (directory 0700, file 0600) and referenced as `prompt_file`. These files stay after a Reset to default.
 
-Live apply: a Save takes effect without a restart for `repositories` and `steps`. The poller polls at once with the new repositories; a removed repository's pull requests leave the dashboard and its queued and running reviews are cancelled, while its saved results stay on disk (re-adding it shows them again). A new agent or prompt applies to the next review that starts; a running review finishes with the settings it started with. `concurrency`, `quiet_period`, `auto_review_max_age` and `skip` still need a restart.
+Live apply: a Save takes effect without a restart for `repositories` and `steps`. The poller polls at once with the new repositories; a removed repository's pull requests leave the dashboard and its queued and running reviews are cancelled, while its saved results stay on disk (re-adding it shows them again). A new agent or prompt applies to the next review that starts; a running review finishes with the settings it started with. A hand edit of `skills_dir` in the file takes effect at the next Settings save or at a restart. `concurrency`, `quiet_period`, `auto_review_max_age` and `skip` still need a restart.
 
 Every open PR in a watched repository created within `auto_review_max_age` (default 7 days) gets three agent runs, so watching a busy repository costs a lot of agent time. Older PRs are shown as `on demand` and reviewed only when you click Review.
 
@@ -45,6 +45,7 @@ Every open PR in a watched repository created within `auto_review_max_age` (defa
 | `quiet_period` | `"5m"` | Go duration string (`"90s"`, `"5m"`, `"1h"`), 0 or more: how long a ready PR's head must stay unchanged before its outdated result is reviewed again (see [New commits and drafts](user-guide.md#new-commits-and-drafts)). `"0s"` re-queues on the first poll that sees the push |
 | `auto_review_max_age` | `"168h"` | Go duration string, 0 or more: a PR with no saved result is queued automatically only if it was created at most this long ago; older ones are `on demand` until you click Review (see [Review workflow](user-guide.md#review-workflow)). `"0s"` turns the rule off and queues every PR. Read at startup only |
 | `steps` | every step uses `claude` and the built-in prompt | Object: agent and prompt per agent step, see below |
+| `skills_dir` | `""` | Path of a folder of skills the Claude agent may use, see [Skills](#skills); empty is off. A leading `~` is your home directory, a relative path is relative to the directory of the config file. A hand edit takes effect at the next Settings save or at a restart |
 | `skip` | `[]` | Array of rules; a PR matching any rule is not reviewed, see [Skip rules](#skip-rules). Each rule is `{"label": "<regex>"}` (any label name of the PR), `{"title": "<regex>"}` (the PR title) or `{"author": "<regex>"}` (the author login as `gh` reports it) |
 
 `steps` has three optional entries, `code_review`, `security_review` and `risk_assessment`; other step names are ignored, and an omitted entry or field keeps its default:
@@ -70,6 +71,7 @@ Validation rules, checked in this order; the first failure prints `config <path>
 - `auto_review_max_age` is a non-negative Go duration string (`auto_review_max_age must be a non-negative duration such as "168h", got "<value>"`);
 - each `steps.<step>.agent` is `"claude"` or `"codex"` (`steps.<step>.agent must be "claude" or "codex", got "<value>"`);
 - each non-empty `steps.<step>.prompt_file` is readable and not empty (`steps.<step>.prompt_file: <error>`);
+- a non-empty `skills_dir` is an existing directory (`skills_dir: <error>`, for example `skills_dir: stat /x: no such file or directory` or `skills_dir: /x is not a directory`);
 - each `skip[N]` rule sets exactly one of `label`, `title` or `author` (`skip[N]: must set exactly one of "label", "title" or "author"`) to a valid Go regular expression (`skip[N].<field>: invalid regular expression "<pattern>": <error>`).
 
 ## Skip rules
@@ -155,3 +157,13 @@ cp prompts/security-review.md my-security-review.md
 ```
 
 Restart myReview to load a hand edit; prompts edited on the Settings page apply without a restart. Keep the output format section, or the agent's answer will not validate. A custom code-review prompt must ask for the `summary` field (see [Output format](architecture.md#output-format)), or every code review fails with `summary is missing or empty`.
+
+### Skills
+
+With `skills_dir` set, a Claude step can use the skills in that folder: one subfolder per skill, each with a `SKILL.md` and any files it refers to. A prompt names a skill by its folder name, for example "use the tiny-review skill".
+
+- Claude only; codex steps ignore `skills_dir`.
+- Only read-only skills work. The agent still has no commands, writes or network, and a skill with `` !`…` `` lines or hooks is refused.
+- The folder is copied into the run's temp directory for every Claude step, so keep it small. Symlinks inside it are not supported: a step fails with `skills_dir: …` when it finds one.
+- Use a dedicated folder. Every skill in it becomes readable and callable by the agent, and PR text can ask for any of them.
+- The skills bundled with the Claude CLI are turned off for review steps, and skills in the checkout's `.claude/skills/` are never loaded.

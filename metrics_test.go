@@ -45,7 +45,7 @@ func TestRunAgentClaudeUsage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fakeAgent(t, "claude", tc.body)
-			res, err := runAgent(context.Background(), "claude", "x", t.TempDir(), t.TempDir(), "code-review", nil)
+			res, err := runAgent(context.Background(), "claude", "x", t.TempDir(), t.TempDir(), "code-review", nil, "")
 			if (tc.err == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.err)) || res.ErrorKind != tc.kind {
 				t.Fatalf("err = %v, kind %q; want %q, %q", err, res.ErrorKind, tc.err, tc.kind)
 			}
@@ -75,7 +75,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":50,"cached_input_tokens":
 func TestRunAgentCodexUsage(t *testing.T) {
 	rec := fakeAgent(t, "codex", codexJSONL+`echo '{"findings":[]}' > "$out"`)
 	tmp := t.TempDir()
-	res, err := runAgent(context.Background(), "codex", "x", t.TempDir(), tmp, "security-review", nil)
+	res, err := runAgent(context.Background(), "codex", "x", t.TempDir(), tmp, "security-review", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestRunAgentCodexFailureEvents(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fakeAgent(t, "codex", tc.body)
-			res, err := runAgent(context.Background(), "codex", "x", t.TempDir(), t.TempDir(), "code-review", nil)
+			res, err := runAgent(context.Background(), "codex", "x", t.TempDir(), t.TempDir(), "code-review", nil, "")
 			if err == nil || err.Error() != tc.err || res.ErrorKind != errExit || (res.Usage != nil) != tc.usage {
 				t.Errorf("err = %v, kind %q, usage %s", err, res.ErrorKind, js(res.Usage))
 			}
@@ -114,7 +114,7 @@ func TestRunAgentCodexFailureEvents(t *testing.T) {
 
 func TestRunAgentCodexLastLineNoNewline(t *testing.T) {
 	fakeAgent(t, "codex", `echo '{"findings":[]}' > "$out"; printf '%s' '{"type":"turn.completed","usage":{"input_tokens":7,"output_tokens":3}}'`)
-	res, err := runAgent(context.Background(), "codex", "x", t.TempDir(), t.TempDir(), "security-review", nil)
+	res, err := runAgent(context.Background(), "codex", "x", t.TempDir(), t.TempDir(), "security-review", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestCodexEventsSplitWrites(t *testing.T) {
 func TestRunAgentErrorKinds(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	for agent, want := range map[string]string{"claude": errNotFound, "codex": errNotFound, "gemini": errNotFound} {
-		if res, err := runAgent(context.Background(), agent, "x", t.TempDir(), t.TempDir(), "s", nil); err == nil || res.ErrorKind != want || res.Usage != nil {
+		if res, err := runAgent(context.Background(), agent, "x", t.TempDir(), t.TempDir(), "s", nil, ""); err == nil || res.ErrorKind != want || res.Usage != nil {
 			t.Errorf("%s: %v, kind %q", agent, err, res.ErrorKind)
 		}
 	}
@@ -262,7 +262,7 @@ func TestNewWorkflowPromptSHAAndErrorKind(t *testing.T) {
 	cfg.Steps.CodeReview = stepConfig{Agent: "claude", Prompt: "CODE PROMPT"}
 	cfg.Steps.SecurityReview = stepConfig{Agent: "claude", Prompt: "SEC PROMPT"}
 	cfg.Steps.RiskAssessment = stepConfig{Agent: "codex", Prompt: "RISK PROMPT"}
-	run := func(_ context.Context, agent, _, _, _, step string, _ []string) (stepResult, error) {
+	run := func(_ context.Context, agent, _, _, _, step string, _ []string, _ string) (stepResult, error) {
 		if step == "risk-assessment" {
 			return stepResult{ErrorKind: errNotFound}, errors.New(agent + " not found in PATH")
 		}
