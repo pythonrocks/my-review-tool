@@ -94,7 +94,7 @@ func TestLoadConfigStepsDefault(t *testing.T) {
 }
 
 func TestLoadConfigStepsOverride(t *testing.T) {
-	path := writeConfig(t, `{"steps": {"security_review": {"agent": "codex", "prompt_file": "prompts/sec.md"}, "risk_assessment": {"agent": "codex"}, "lint": {"agent": "x"}}}`)
+	path := writeConfig(t, `{"steps": {"security_review": {"agent": "codex", "prompt_file": "prompts/sec.md", "model": "gpt-5"}, "risk_assessment": {"agent": "codex"}, "lint": {"agent": "x"}}}`)
 	if err := os.MkdirAll(filepath.Join(filepath.Dir(path), "prompts"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestLoadConfigStepsOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (stepConfig{Agent: "codex", PromptFile: "prompts/sec.md", Prompt: "MY PROMPT"}); cfg.Steps.SecurityReview != want {
+	if want := (stepConfig{Agent: "codex", PromptFile: "prompts/sec.md", Model: "gpt-5", Prompt: "MY PROMPT"}); cfg.Steps.SecurityReview != want {
 		t.Errorf("security_review = %+v, want %+v", cfg.Steps.SecurityReview, want)
 	}
 	if want := (stepConfig{Agent: "claude", Prompt: codeReviewPrompt}); cfg.Steps.CodeReview != want {
@@ -128,6 +128,10 @@ func TestLoadConfigStepsErrors(t *testing.T) {
 		{`{"steps": {"security_review": {"prompt_file": "empty.md"}}}`, "steps.security_review.prompt_file: empty.md is empty"},
 		{`{"steps": {"risk_assessment": {"agent": "gpt"}}}`, `steps.risk_assessment.agent must be "claude" or "codex", got "gpt"`},
 		{`{"steps": {"risk_assessment": {"prompt_file": "nope.md"}}}`, "steps.risk_assessment.prompt_file: open "},
+		{`{"steps": {"code_review": {"model": "-x"}}}`, `steps.code_review.model must not start with "-" or contain whitespace or control characters, got "-x"`},
+		{`{"steps": {"security_review": {"model": "a b"}}}`, `steps.security_review.model must not start with "-" or contain whitespace or control characters, got "a b"`},
+		{`{"steps": {"risk_assessment": {"model": "a\u0007"}}}`, `steps.risk_assessment.model must not start with "-" or contain whitespace or control characters, got "a\a"`},
+		{`{"steps": {"code_review": {"model": 4}}}`, "json: cannot unmarshal number into Go struct field"},
 	}
 	for _, tt := range tests {
 		if err := os.WriteFile(path, []byte(tt.body), 0o600); err != nil {

@@ -143,7 +143,7 @@ func TestRiskInput(t *testing.T) {
 func TestRunAgentRisk(t *testing.T) {
 	dir, tmp := t.TempDir(), t.TempDir()
 	rec := fakeAgent(t, "claude", `echo '{"structured_output":{"sensitive_areas":[{"area":"payments","file":"p.go","line":2,"reason":"r"}],"points_of_interest":[]}}'`)
-	got, err := runAgent(context.Background(), "claude", "PROMPT\n## Pull request\n", dir, tmp, "risk-assessment", []string{"payments"}, "")
+	got, err := runAgent(context.Background(), "claude", "PROMPT\n## Pull request\n", dir, tmp, "risk-assessment", []string{"payments"}, "", "")
 	if err != nil || !slices.Equal(got.Areas, []areaEntry{{Area: "payments", File: "p.go", Line: 2, Reason: "r"}}) {
 		t.Fatalf("claude runAgent = %+v, %v", got, err)
 	}
@@ -153,12 +153,12 @@ func TestRunAgentRisk(t *testing.T) {
 	checkRecorded(t, rec, dir)
 
 	fakeAgent(t, "claude", `echo '{"structured_output":null}'`)
-	if _, err := runAgent(context.Background(), "claude", "x", dir, tmp, "risk-assessment", defaultSensitiveAreas, ""); err == nil || err.Error() != "agent output is not in the risk assessment format: claude returned no structured_output" {
+	if _, err := runAgent(context.Background(), "claude", "x", dir, tmp, "risk-assessment", defaultSensitiveAreas, "", ""); err == nil || err.Error() != "agent output is not in the risk assessment format: claude returned no structured_output" {
 		t.Errorf("claude no output: %v", err)
 	}
 
 	fakeAgent(t, "codex", `echo '{"findings":[]}' > "$out"`)
-	if _, err := runAgent(context.Background(), "codex", "x", dir, tmp, "risk-assessment", defaultSensitiveAreas, ""); err == nil || !strings.Contains(err.Error(), `risk assessment format: json: unknown field "findings"`) {
+	if _, err := runAgent(context.Background(), "codex", "x", dir, tmp, "risk-assessment", defaultSensitiveAreas, "", ""); err == nil || !strings.Contains(err.Error(), `risk assessment format: json: unknown field "findings"`) {
 		t.Errorf("codex findings output: %v", err)
 	}
 	if s := readFile(t, filepath.Join(tmp, "risk-assessment.schema.json")); s != riskSchema {

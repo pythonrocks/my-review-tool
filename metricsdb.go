@@ -59,6 +59,7 @@ CREATE TABLE review_step_counts (
   suggested INTEGER NOT NULL, accepted_as_is INTEGER NOT NULL, modified INTEGER NOT NULL,
   PRIMARY KEY (submission_id, step)
 ) STRICT;`,
+	`ALTER TABLE ai_steps ADD COLUMN requested_model TEXT;`,
 }
 
 // runRecord is one finished or dropped workflow run. Outcome is done, failed or cancelled (dropped).
@@ -249,9 +250,9 @@ func (m *metricsDB) insert(r runRecord) error {
 			apiMs, turns, in, out, cr, cw = u.APIMs, u.Turns, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens
 			cost = u.CostUSD
 		}
-		if _, err := tx.Exec(`INSERT INTO ai_steps VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		if _, err := tx.Exec(`INSERT INTO ai_steps VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			mt.RunID, seq, s.Step, s.Agent, nullStr(s.PromptSHA), dbTime(s.StartedAt), dbTime(s.FinishedAt), s.WallMs,
-			apiMs, turns, in, out, cr, cw, cost, s.Status, nullStr(s.ErrorKind), items); err != nil {
+			apiMs, turns, in, out, cr, cw, cost, s.Status, nullStr(s.ErrorKind), items, nullStr(s.RequestedModel)); err != nil {
 			return err
 		}
 		if s.Usage == nil {

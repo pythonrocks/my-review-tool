@@ -176,12 +176,23 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+const defaultClaudeModel = "opus"
+
+// stepModel returns the model a step runs with: model, or defaultClaudeModel for claude, or "" (codex's default).
+func stepModel(agent, model string) string {
+	if model == "" && agent == "claude" {
+		return defaultClaudeModel
+	}
+	return model
+}
+
 // runAgent runs agent ("claude" or "codex") on input in dir, the checkout, and returns its validated output.
 // tmp is the per-run temp dir; step is a filename-safe step name, so steps can share tmp.
 // The "code-review" step gets the schema with a summary, "risk-assessment" the risk schema and parser,
 // every other step the plain findings schema. areas are the sensitive area names risk assessment may report.
 // skillsDir, when set, is copied into a per-step plugin under tmp so claude can use its skills.
-func runAgent(ctx context.Context, agent, input, dir, tmp, step string, areas []string, skillsDir string) (stepResult, error) {
+// model is the step's configured model; stepModel gives the one passed to the CLI.
+func runAgent(ctx context.Context, agent, input, dir, tmp, step string, areas []string, skillsDir, model string) (stepResult, error) {
 	withSummary := step == "code-review"
 	schema, schemaName, badOutput := findingsSchema, "findings.schema.json", formatError
 	parse := func(data []byte) (stepResult, error) { return parseFindings(data, dir, withSummary) }
@@ -207,16 +218,20 @@ func runAgent(ctx context.Context, agent, input, dir, tmp, step string, areas []
 			tools, extra = "Read,Grep,Glob,Skill", []string{"--plugin-dir", plug, "--add-dir", filepath.Join(plug, "skills"), "--settings", skillsSettings}
 		}
 		args = append(append([]string{"-p", "--restricted", "--tools", tools, "--strict-mcp-config", "--permission-prompts", "none"}, extra...),
-			"--output-format", "json", "--json-schema", schema)
+			"--model", stepModel(agent, model), "--output-format", "json", "--json-schema", schema)
 	case "codex":
 		schemaFile := filepath.Join(tmp, schemaName)
 		if err := os.WriteFile(schemaFile, []byte(schema), 0o600); err != nil {
 			return fail(errOther, err)
 		}
-		args = []string{"exec", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
+		args = []string{"exec", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"}
+		if model != "" {
+			args = append(args, "-m", model)
+		}
+		args = append(args,
 			// project_doc_max_bytes=0: the checkout's AGENTS.md is PR author text, never project instructions.
 			"-c", "shell_environment_policy.inherit=core", "-c", "project_doc_max_bytes=0", "--color", "never", "-C", dir,
-			"--output-schema", schemaFile, "-o", outFile, "--json", "-"}
+			"--output-schema", schemaFile, "-o", outFile, "--json", "-")
 	default:
 		return fail(errNotFound, fmt.Errorf("unknown agent %q", agent))
 	}

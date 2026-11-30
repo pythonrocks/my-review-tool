@@ -276,6 +276,9 @@ func resolvePolicy(p *policy, cfg config) effectivePolicy {
 			continue
 		}
 		if s.step.Agent != nil {
+			if *s.step.Agent != s.sc.Agent {
+				s.sc.Model = "" // a model name of the other agent would fail every review; use the new agent's default
+			}
 			s.sc.Agent = *s.step.Agent
 		}
 		if s.step.Prompt != nil {

@@ -61,7 +61,8 @@ func matchSkip(rules []skipRule, pr pullRequest) (string, int) {
 type stepConfig struct {
 	Agent      string `json:"agent"`
 	PromptFile string `json:"prompt_file"`
-	Prompt     string `json:"-"` // the prompt text: the embedded default or the content of PromptFile
+	Model      string `json:"model"` // "": the agent's default, see stepModel
+	Prompt     string `json:"-"`     // the prompt text: the embedded default or the content of PromptFile
 }
 
 // duration is a time.Duration read from a Go duration string such as "5m".
@@ -143,6 +144,9 @@ func parseConfig(path string, data []byte, readPrompt func(rel string) ([]byte, 
 		"risk_assessment": &cfg.Steps.RiskAssessment} {
 		if sc.Agent != "claude" && sc.Agent != "codex" {
 			return cfg, fmt.Errorf("config %s: steps.%s.agent must be \"claude\" or \"codex\", got %q", path, name, sc.Agent)
+		}
+		if strings.HasPrefix(sc.Model, "-") || strings.IndexFunc(sc.Model, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+			return cfg, fmt.Errorf("config %s: steps.%s.model must not start with \"-\" or contain whitespace or control characters, got %q", path, name, sc.Model)
 		}
 		if sc.PromptFile == "" {
 			continue
