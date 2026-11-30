@@ -61,6 +61,19 @@ func TestSettingsPageShowsHandEditedConfig(t *testing.T) {
 	}
 }
 
+func TestSettingsPageCodexOnlyWithoutReconciliation(t *testing.T) {
+	path := writeConfig(t, `{"steps": {"code_review": {"agent": "codex"}, "security_review": {"agent": "codex"}, "risk_assessment": {"agent": "codex"}}}`)
+	h, _ := holderFor(t, path)
+	if a := h.get().Steps.Reconciliation.Agent; a != "codex" {
+		t.Fatalf("reconciliation agent = %q, want codex", a)
+	}
+	body := settingsReq(t, h, localReq(http.MethodGet, "/settings", "")).Body.String()
+	mustContain(t, body, `value="codex" checked`)
+	if strings.Contains(body, `value="claude" checked`) || strings.Contains(body, "The steps use different agents") {
+		t.Error("the agent radio shows Mixed for a codex-only config")
+	}
+}
+
 func TestSettingsPageFirstLaunch(t *testing.T) {
 	cfg, err := parseConfig("myreview.json", exampleConfig, nil)
 	if err != nil {

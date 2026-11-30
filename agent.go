@@ -203,7 +203,8 @@ func runAgent(ctx context.Context, agent, input, dir, tmp, step string, areas []
 		schema, schemaName, badOutput = riskSchema, "risk-assessment.schema.json", riskFormatError
 		parse = func(data []byte) (stepResult, error) { return parseRisk(data, dir, areas) }
 	case "reconciliation":
-		schema, schemaName, badOutput, parse = reconciliationSchema, "reconciliation.schema.json", reconciliationFormatError, parseReconciliation
+		schema, schemaName, badOutput = reconciliationSchema, "reconciliation.schema.json", reconciliationFormatError
+		parse = func(data []byte) (stepResult, error) { return parseReconciliation(data, dir) }
 	}
 	var u *agentUsage // nil until the agent's final report is read
 	fail := func(kind string, err error) (stepResult, error) { return stepResult{Usage: u, ErrorKind: kind}, err }

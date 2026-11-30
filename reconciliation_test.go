@@ -280,10 +280,20 @@ func TestMergeGroupsSecurityAndLocations(t *testing.T) {
 }
 
 func TestParseReconciliation(t *testing.T) {
-	got, err := parseReconciliation([]byte(`{"groups":[{"members":["f0","p2"],"file":"a.go","line":12,"title":"T\nmore","description":"D","suggested_comment":" "}],"unchanged":["f1"]}`))
+	got, err := parseReconciliation([]byte(`{"groups":[{"members":["f0","p2"],"file":"a.go","line":12,"title":"T\nmore","description":"D","suggested_comment":" "}],"unchanged":["f1"]}`), t.TempDir())
 	want := stepResult{Groups: []mergeGroup{{Members: []string{"f0", "p2"}, File: "a.go", Line: 12, Title: "T", Description: "D"}}, Unchanged: []string{"f1"}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("parse = %+v, %v", got, err)
+	}
+	// An absolute path under the checkout is made relative, so mergeGroups can match it to a member.
+	dir := t.TempDir()
+	got, err = parseReconciliation([]byte(`{"groups":[{"members":["f0","p2"],"file":"`+filepath.Join(dir, "src", "a.go")+`","line":12,"description":"D"}],"unchanged":[]}`), dir)
+	if err != nil || got.Groups[0].File != "src/a.go" {
+		t.Errorf("absolute file: %+v, %v", got, err)
+	}
+	items := []reconciliationItem{{ID: "f0", Step: "code review", Severity: "High", File: "src/a.go", Line: 12}, {ID: "p2", Step: "risk assessment", File: "src/a.go", Line: 12}}
+	if groups, err := mergeGroups(items, got); err != nil || len(groups) != 1 || groups[0].File != "src/a.go" {
+		t.Errorf("mergeGroups with an absolute file = %+v, %v", groups, err)
 	}
 	for in, msg := range map[string]string{
 		`{"groups":[]}`:                          "unchanged is missing",
@@ -294,7 +304,7 @@ func TestParseReconciliation(t *testing.T) {
 		`{"groups":[{"members":["a","b"],"file":"a.go","line":1,"description":" "}],"unchanged":[]}`:                   "groups[0].description is empty",
 		`{"groups":[],"unchanged":[]} {}`: "more than one JSON value",
 	} {
-		if _, err := parseReconciliation([]byte(in)); err == nil || !strings.Contains(err.Error(), msg) {
+		if _, err := parseReconciliation([]byte(in), t.TempDir()); err == nil || !strings.Contains(err.Error(), msg) {
 			t.Errorf("%s: err = %v, want %q", in, err, msg)
 		}
 	}

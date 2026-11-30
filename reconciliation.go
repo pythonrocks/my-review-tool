@@ -84,7 +84,8 @@ func reconciliationFormatError(format string, a ...any) error {
 }
 
 // parseReconciliation checks the structure of reconciliation output; mergeGroups checks it against the items.
-func parseReconciliation(data []byte) (stepResult, error) {
+// dir is the checkout; absolute paths under it are made relative, as in parseFindings.
+func parseReconciliation(data []byte, dir string) (stepResult, error) {
 	var out struct {
 		Groups *[]struct {
 			Members                  []string
@@ -109,7 +110,11 @@ func parseReconciliation(data []byte) (stepResult, error) {
 		return stepResult{}, reconciliationFormatError("unchanged is missing")
 	}
 	res := stepResult{Groups: []mergeGroup{}, Unchanged: *out.Unchanged}
+	prefixes := checkoutPrefixes(dir)
 	for i, g := range *out.Groups {
+		for _, p := range prefixes {
+			g.File = strings.TrimPrefix(g.File, p)
+		}
 		if g.Line == nil {
 			return stepResult{}, reconciliationFormatError("groups[%d].line is missing", i)
 		}

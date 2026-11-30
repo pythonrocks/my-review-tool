@@ -105,9 +105,18 @@ func defaultConfig() config {
 // parseConfig validates data, the config file at path; readPrompt reads a prompt_file relative to path's dir.
 func parseConfig(path string, data []byte, readPrompt func(rel string) ([]byte, error)) (config, error) {
 	cfg := defaultConfig()
+	cfg.Steps.Reconciliation.Agent = "" // set below when the file leaves it out
 	var err error
 	if err := json.Unmarshal(data, &cfg); err != nil {
+		cfg.Steps.Reconciliation.Agent = "claude"
 		return cfg, fmt.Errorf("config %s: %w", path, err)
+	}
+	if s := &cfg.Steps; s.Reconciliation.Agent == "" {
+		// Follows the other steps when they share one agent, so a codex-only config stays codex-only.
+		s.Reconciliation.Agent = "claude"
+		if a := s.CodeReview.Agent; a == s.SecurityReview.Agent && a == s.RiskAssessment.Agent {
+			s.Reconciliation.Agent = a
+		}
 	}
 	if cfg.autoReviewMaxAge, err = time.ParseDuration(cfg.AutoReviewMaxAge); err != nil || cfg.autoReviewMaxAge < 0 {
 		return cfg, fmt.Errorf("config %s: auto_review_max_age must be a non-negative duration such as \"168h\", got %q", path, cfg.AutoReviewMaxAge)

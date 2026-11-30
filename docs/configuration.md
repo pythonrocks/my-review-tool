@@ -61,7 +61,7 @@ Every open PR in a watched repository created within `auto_review_max_age` (defa
 }
 ```
 
-`reconciliation` is the last step: it merges duplicate and related items of the other three (see [Reconciliation](architecture.md#reconciliation)). A config without it uses Claude, the built-in prompt and `opus`.
+`reconciliation` is the last step: it merges duplicate and related items of the other three (see [Reconciliation](architecture.md#reconciliation)). A config without it, or without its `agent`, uses the agent the other three steps share when they all use the same one, otherwise Claude; the prompt and model default as for the other steps (the built-in prompt, `opus` on Claude).
 
 - `agent`: `"claude"` (default) or `"codex"`, the CLI that runs the step.
 - `prompt_file`: empty (default) for the built-in prompt, or the path of your own prompt file, relative to the directory of the config file. It is read at startup and when Settings saves.

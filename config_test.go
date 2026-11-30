@@ -94,6 +94,20 @@ func TestLoadConfigStepsDefault(t *testing.T) {
 	}
 }
 
+func TestLoadConfigReconciliationAgentDefault(t *testing.T) {
+	for _, tc := range []struct{ name, steps, want string }{
+		{"codex-only", `"code_review": {"agent": "codex"}, "security_review": {"agent": "codex"}, "risk_assessment": {"agent": "codex"}`, "codex"},
+		{"mixed", `"code_review": {"agent": "codex"}`, "claude"},
+		{"explicit wins", `"code_review": {"agent": "codex"}, "security_review": {"agent": "codex"}, "risk_assessment": {"agent": "codex"}, "reconciliation": {"agent": "claude"}`, "claude"},
+		{"entry without agent", `"code_review": {"agent": "codex"}, "security_review": {"agent": "codex"}, "risk_assessment": {"agent": "codex"}, "reconciliation": {"model": "m"}`, "codex"},
+	} {
+		cfg, err := loadConfig(writeConfig(t, `{"steps": {`+tc.steps+`}}`))
+		if err != nil || cfg.Steps.Reconciliation.Agent != tc.want {
+			t.Errorf("%s: reconciliation agent = %q, %v; want %q", tc.name, cfg.Steps.Reconciliation.Agent, err, tc.want)
+		}
+	}
+}
+
 func TestLoadConfigStepsOverride(t *testing.T) {
 	path := writeConfig(t, `{"steps": {"security_review": {"agent": "codex", "prompt_file": "prompts/sec.md", "model": "gpt-5"}, "risk_assessment": {"agent": "codex"}, "lint": {"agent": "x"}}}`)
 	if err := os.MkdirAll(filepath.Join(filepath.Dir(path), "prompts"), 0o700); err != nil {
