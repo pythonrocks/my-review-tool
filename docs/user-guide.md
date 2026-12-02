@@ -52,7 +52,7 @@ A done workflow keeps the overview, the findings of code review and security rev
 
 Statuses: `queued` (waiting for a slot), `running`, `done: <N> critical, <N> high, <N> medium, <N> low` or `done: no findings`, `failed: <step>: <reason>` (kept until a re-run).
 
-Re-run: on a `queued` PR it changes nothing (the PR keeps its place); on a `running` PR it cancels the current run and queues a fresh one at the back; on a `done`, `failed` or `on demand` PR it queues a fresh run at the back. A PR never has more than one live run.
+Re-run: on a `queued` PR it changes nothing (the PR keeps its place); on a `running` PR it cancels the current run and queues a fresh one at the back; on a `done`, `failed` or `on demand` PR it queues a fresh run at the back. A PR never has more than one live run. A details page waiting for a review (queued, running or on demand when it loaded) reloads by itself when the review finishes or fails. While the submit dialog is open or you are typing in a text box, it shows the `Reload review` banner instead and reloads on the next check (every 15 s) after that.
 
 ### Dashboard order
 

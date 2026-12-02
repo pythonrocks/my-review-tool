@@ -1498,8 +1498,9 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		}
 		renderDetails(w, r, pr)
 	})
-	// GET …/status?results=&head= is the details page's update banner: new results since the page's results, or a
-	// new head since its head; 204 otherwise. It reads only memory and the pending store, never GitHub.
+	// GET …/status?results=&head=&view=&busy= is the details page's update banner: new results since the page's results, or a
+	// new head since its head; 204 otherwise. A page with no results that is not busy (no open dialog, no focused
+	// textarea) gets a Reload review form that posts itself. It reads only memory and the pending store, never GitHub.
 	mux.HandleFunc("GET /pr/{owner}/{name}/{number}/status", func(w http.ResponseWriter, r *http.Request) {
 		pr, ok := pathPR(r)
 		if !ok {
@@ -1513,6 +1514,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			PR         pullRequest
 			View, Text string
 			Reload     bool
+			Auto       bool
 		}{PR: pr, View: "list"}
 		if qv.Get("view") == "diff" {
 			b.View = "diff"
@@ -1549,6 +1551,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		b.Auto = b.Reload && qv.Get("results") == "" && qv.Get("busy") == ""
 		writeHTML(w, http.StatusOK, "update", b)
 	})
 	// POST …/reload reconciles the pending review with the current done result and returns to the page.
