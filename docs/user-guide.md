@@ -58,6 +58,10 @@ Re-run: on a `queued` PR it changes nothing (the PR keeps its place); on a `runn
 
 PRs requesting your review come first, ready PRs before drafts, then human review required (High risk first), failed, automated review is sufficient, waiting for a first review, on demand and skipped; the oldest PR comes first inside each group. A row moves only when something shown in it changes for good: the ⭐, `draft`, a new review result, skipped or on demand. Starting or rerunning a review does not move it: while a review reruns, the row stays in place with a `queued` or `running` badge and no risk meter, and moves only if the new result differs.
 
+### Dashboard filters
+
+Hide skipped is on by default, so skipped PRs are hidden and the line above the table shows how many are hidden. Turn it off in the filter bar or with the `Hide skipped ×` chip. Refreshes and other filter changes keep your choice; `Clear filters` turns Hide skipped back on.
+
 ### New commits and drafts
 
 A done or failed result is **outdated** when it was produced for an older commit than the PR's current head (as of the latest poll). An empty head from GitHub never makes a result outdated. When the queue sees a new head commit:

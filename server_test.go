@@ -274,7 +274,7 @@ func TestIndexFilterOn(t *testing.T) {
 	}
 	for _, want := range []string{
 		`<input class="visually-hidden" type="checkbox" id="f-mine" name="mine" value="1" checked><label class="toggle" for="f-mine" title="Only PRs requesting my review">Requested <span aria-hidden="true">⭐</span></label>`,
-		`<div id="pr-rows"><p class="filter-summary"><span>Showing 2 of 3 pull requests, 1 hidden by filters.</span> <a class="filter-link" id="chip-mine-1" href="/" aria-label="Remove filter Requested">Requested <span aria-hidden="true">×</span></a> <a class="filter-link" id="clear-filters" href="/">Clear filters</a></p>`,
+		`<div id="pr-rows"><p class="filter-summary"><span>Showing 2 of 3 pull requests, 1 hidden by filters.</span> <a class="filter-link" id="chip-mine-1" href="/" aria-label="Remove filter Requested">Requested <span aria-hidden="true">×</span></a> <a class="filter-link" id="chip-hideskipped-1" href="/?hideskipped=0&amp;mine=1" aria-label="Remove filter Hide skipped">Hide skipped <span aria-hidden="true">×</span></a> <a class="filter-link" id="clear-filters" href="/">Clear filters</a></p>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body missing %q:\n%s", want, body)
@@ -415,7 +415,9 @@ func TestRerun(t *testing.T) {
 	}{
 		{"filter kept", "repo=a/b&number=3&filter=mine%3D1", http.StatusSeeOther, "/?mine=1"},
 		{"no headers (curl)", "repo=a/b&number=3&filter=", http.StatusSeeOther, "/"},
-		{"filter re-encoded", "repo=a/b&number=3&filter=" + url.QueryEscape("rec=human&risk=high&org=a&risk=low&risk=high&hideskipped=1&rec=human"), http.StatusSeeOther, "/?hideskipped=1&org=a&rec=human&risk=high&risk=low"},
+		{"filter re-encoded", "repo=a/b&number=3&filter=" + url.QueryEscape("rec=human&risk=high&org=a&risk=low&risk=high&hideskipped=1&rec=human"), http.StatusSeeOther, "/?org=a&rec=human&risk=high&risk=low"},
+		{"hide skipped off kept", "repo=a/b&number=3&filter=" + url.QueryEscape("hideskipped=0&org=a"), http.StatusSeeOther, "/?hideskipped=0&org=a"},
+		{"hide skipped on is the default", "repo=a/b&number=3&filter=" + url.QueryEscape("hideskipped=1&org=a"), http.StatusSeeOther, "/?org=a"},
 		{"old mine field ignored", "repo=a/b&number=3&mine=1", http.StatusSeeOther, "/"},
 		{"filter no active value", "repo=a/b&number=3&filter=" + url.QueryEscape("mine=0&org=&foo=bar"), http.StatusSeeOther, "/"},
 		{"filter bad escape", "repo=a/b&number=3&filter=" + url.QueryEscape("org=a&repo=%zz"), http.StatusSeeOther, "/"},
@@ -937,7 +939,7 @@ func TestIndexOrder(t *testing.T) {
 	}
 	p := newPoller(cfg.Repositories, (&fakeFetch{prs: byRepo}).fetch, noLogin)
 	p.poll(context.Background())
-	for path, want := range map[string][]string{"/": want, "/?mine=1": wantMine} {
+	for path, want := range map[string][]string{"/?hideskipped=0": want, "/?mine=1": wantMine} {
 		body := serve(cfg, "myreview.json", p, q, localReq(http.MethodGet, path, "")).Body.String()
 		last := -1
 		for _, w := range want {
@@ -960,7 +962,13 @@ func skipSetup(t *testing.T) (config, *poller, *reviewQueue) {
 
 func TestIndexSkipped(t *testing.T) {
 	cfg, p, q := skipSetup(t)
+	// hidden by default, with the summary line and its chip to show it, but no Clear filters
 	body := serve(cfg, "myreview.json", p, q, localReq(http.MethodGet, "/", "")).Body.String()
+	mustContain(t, body, `hidden by filters.</span> <a class="filter-link" id="chip-hideskipped-1" href="/?hideskipped=0" aria-label="Remove filter Hide skipped">Hide skipped <span aria-hidden="true">×</span></a></p>`)
+	if strings.Contains(body, `id="details-a/b-5"`) || strings.Contains(body, "Clear filters") {
+		t.Errorf("default page shows the skipped PR or Clear filters:\n%s", body)
+	}
+	body = serve(cfg, "myreview.json", p, q, localReq(http.MethodGet, "/?hideskipped=0", "")).Body.String()
 	mustContain(t, body, `<td><span class="badge plain" title="skipped: label &#34;&lt;dep&gt;&#34; matches rule skip[1] ^&lt;dep&gt;$">skipped</span></td><td></td><td></td><td class="actions"><a class="btn btn-sm btn-quiet" id="details-a/b-5" href="/pr/a/b/5">Details</a> </td></tr>`)
 	if strings.Contains(body, `name="number" value="5"`) {
 		t.Errorf("Re-run button shown for a skipped PR:\n%s", body)
