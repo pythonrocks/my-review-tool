@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -596,7 +597,7 @@ func TestDetailsDone(t *testing.T) {
 	mustContain(t, body, `<link rel="stylesheet" href="/myreview.css">`, "<div class=\"page\">\n<a class=\"back-link\" href=\"/\">Back to the dashboard</a>",
 		`<script src="/static/htmx.min.js" defer></script>`, `<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"^(400|409|500|502)$","swap":true,"error":true},{"code":"[45]..","swap":false,"error":true}]}'>`,
 		`<h1 class="pr-title"><span class="repo">a/b</span> <span class="num">#3</span> </h1>`, "<li>Draft <strong>no</strong></li>",
-		"<li>Reviewed <code class=\"sha\">abc123</code></li>\n<li><span class=\"badge status-done\">done</span></li>",
+		`<li id="pr-commits">Reviewed <a href="https://github.com/a/b/commit/abc123"><code class="sha" title="abc123">abc123</code></a> (current head)</li>`+"\n<li><span class=\"badge status-done\">done</span></li>",
 		`<a class="gh-link" href="">Open on GitHub ↗</a>`,
 		`<input type="hidden" name="from" value="details"><button class="btn-sm btn-quiet">Re-run review</button></form>`,
 		"<div class=\"decision-bar\">\n<div class=\"verdict\">\n<span class=\"rec rec-human\">Human review required</span>\n<span class=\"badge risk risk-high\">High risk</span>\n"+
@@ -740,7 +741,7 @@ func TestDetailsStates(t *testing.T) {
 		badge := map[int]string{1: `<span class="badge status-queued">queued</span>`, 2: `<span class="badge status-running">running</span>`,
 			4: `<span class="badge status-failed">failed: code review: exit &lt;1&gt;</span>`, 5: `<span class="badge status-not-queued">not queued</span>`}[n]
 		mustContain(t, body, "<li>"+badge+"</li>", "</nav>\n<div id=\"dialog-slot\"></div>\n</div>\n</body>")
-		if strings.Contains(body, `http-equiv="refresh"`) || !strings.Contains(body, `<div id="update-slot" role="status" hx-get="/pr/a/b/`+strconv.Itoa(n)+`/status?results=`+resultID(q.statuses()[fmt.Sprintf("a/b#%d", n)])+`&amp;head=&amp;view=list" hx-trigger="every 15s" hx-swap="innerHTML"></div>`) {
+		if strings.Contains(body, `http-equiv="refresh"`) || !strings.Contains(body, `<div id="update-slot" role="status" hx-get="/pr/a/b/`+strconv.Itoa(n)+`/status?results=`+resultID(q.statuses()[fmt.Sprintf("a/b#%d", n)])+`&amp;head=&amp;reviewed=`+reviewedSHA(q.statuses()[fmt.Sprintf("a/b#%d", n)])+`&amp;view=list" hx-trigger="every 15s" hx-swap="innerHTML"></div>`) {
 			t.Errorf("#%d: a meta refresh or no update poller", n)
 		}
 		if strings.Contains(body, "Context") || strings.Contains(body, "Nothing to check") || strings.Contains(body, "Risk") || strings.Contains(body, "Reviewed") {
@@ -1318,4 +1319,51 @@ func TestPRSize(t *testing.T) {
 	if strings.Contains(d, "+1.2k") {
 		t.Error("details page still shows the old numbers")
 	}
+}
+
+// TestDetailsCommits: the header item with the reviewed and the current head commit.
+func TestDetailsCommits(t *testing.T) {
+	cfg, p, q, j := doneSetup(t)
+	withHead := func(sha string) *poller {
+		prs := slices.Clone(p.snapshot().PRs)
+		prs[2].HeadSHA = sha
+		np := newPoller(cfg.Repositories, (&fakeFetch{prs: map[string][]pullRequest{"a/b": prs}}).fetch, noLogin)
+		np.poll(context.Background())
+		return np
+	}
+	item := func(p *poller) string {
+		t.Helper()
+		_, body := details(t, cfg, p, q, "/pr/a/b/3")
+		_, s, ok := strings.Cut(body, `<li id="pr-commits"`)
+		if !ok {
+			t.Fatalf("no pr-commits item:\n%s", body)
+		}
+		s, _, _ = strings.Cut(s, "</li>")
+		return `<li id="pr-commits"` + s + "</li>"
+	}
+	link := func(sha string) string {
+		return `<a href="https://github.com/a/b/commit/` + sha + `"><code class="sha" title="` + sha + `">` + shortSHA(sha) + `</code></a>`
+	}
+	if got, want := item(p), `<li id="pr-commits">Reviewed `+link("abc123")+` (current head)</li>`; got != want {
+		t.Errorf("same sha = %s, want %s", got, want)
+	}
+	moved := withHead("def4567890")
+	if got, want := item(moved), `<li id="pr-commits" class="commits-new">Reviewed `+link("abc123")+` · Head `+link("def4567890")+` (new commits since review)</li>`; got != want {
+		t.Errorf("new head = %s, want %s", got, want)
+	}
+	if got, want := item(withHead("")), `<li id="pr-commits">Reviewed `+link("abc123")+`</li>`; got != want {
+		t.Errorf("empty head = %s, want %s", got, want)
+	}
+	for _, st := range []string{statusQueued, statusRunning, statusOnDemand} {
+		j.Status = st
+		if got, want := item(moved), `<li id="pr-commits">Head `+link("def4567890")+`</li>`; got != want {
+			t.Errorf("%s = %s, want %s", st, got, want)
+		}
+	}
+	if got, want := item(withHead("")), `<li id="pr-commits" hidden></li>`; got != want {
+		t.Errorf("no shas = %s, want %s", got, want)
+	}
+	j.Status = statusDone
+	_, other := details(t, cfg, withHead(`"<>&1234567890`), q, "/pr/a/b/3")
+	mustContain(t, other, `Head <a href="https://github.com/a/b/commit/%22%3c%3e&amp;1234567890"><code class="sha" title="&#34;&lt;&gt;&amp;1234567890">&#34;&lt;&gt;&amp;123</code></a>`)
 }

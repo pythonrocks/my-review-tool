@@ -18,9 +18,9 @@
 <h1 class="pr-title"><span class="repo">a/b</span> <span class="num">#3</span> </h1>
 <ul class="meta">
 <li>Author <strong></strong></li>
-<li>Age <strong>27d</strong></li>
+<li>Age <strong>29d</strong></li>
 <li>Draft <strong>no</strong></li>
-<li>Reviewed <code class="sha">abc123</code></li>
+<li id="pr-commits">Reviewed <a href="https://github.com/a/b/commit/abc123"><code class="sha" title="abc123">abc123</code></a> (current head)</li>
 <li><span class="badge status-done">done</span></li>
 <li>Status <strong>none</strong></li>
 </ul>
@@ -30,7 +30,7 @@
 <form method="post" action="/rerun" hx-post="/rerun" hx-swap="none" class="page-action"><input type="hidden" name="repo" value="a/b"><input type="hidden" name="number" value="3"><input type="hidden" name="from" value="details"><button class="btn-sm btn-quiet">Re-run review</button></form>
 </div>
 </div>
-<div id="update-slot" role="status" hx-get="/pr/a/b/3/status?results=c0fbae8f59d58a8c&amp;head=abc123&amp;view=list" hx-trigger="every 15s" hx-swap="innerHTML"></div>
+<div id="update-slot" role="status" hx-get="/pr/a/b/3/status?results=c0fbae8f59d58a8c&amp;head=abc123&amp;reviewed=abc123&amp;view=list" hx-trigger="every 15s" hx-swap="innerHTML"></div>
 <div class="decision-bar">
 <div class="verdict">
 <span class="rec rec-human">Human review required</span>

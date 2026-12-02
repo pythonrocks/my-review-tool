@@ -21,8 +21,8 @@
 <li>Age <strong>{{age .PR.Created}}</strong></li>
 <li>Draft <strong>{{if .PR.Draft}}yes{{else}}no{{end}}</strong></li>
 {{with .PR}}{{if .HasSize}}<li title="{{.Additions}} lines added, {{.Deletions}} removed, {{.ChangedFiles}} files changed">Size <strong><span class="stat-add">+{{compact .Additions}}</span> <span class="stat-del">−{{compact .Deletions}}</span></strong> in {{.ChangedFiles}} {{if eq .ChangedFiles 1}}file{{else}}files{{end}}</li>
-{{end}}{{end}}{{if and .Review.HeadSHA (or (eq .Review.Status "done") (eq .Review.Status "failed"))}}<li>Reviewed <code class="sha">{{short .Review.HeadSHA}}</code></li>
-{{end}}<li><span class="badge {{statusClass .Review}}">{{if eq .Review.Status "done"}}{{if .Review.Outdated}}outdated: {{end}}done{{else}}{{or (status .Review) "not queued"}}{{end}}</span></li>
+{{end}}{{end}}{{template "commits" (commits .PR.Repo (reviewed .Review) .PR.HeadSHA)}}
+<li><span class="badge {{statusClass .Review}}">{{if eq .Review.Status "done"}}{{if .Review.Outdated}}outdated: {{end}}done{{else}}{{or (status .Review) "not queued"}}{{end}}</span></li>
 <li>Status <strong>{{(approvals .PR .Login).Text}}</strong></li>
 </ul>
 </div>
@@ -31,7 +31,7 @@
 {{if ne .Review.Status "skipped"}}<form method="post" action="/rerun" hx-post="/rerun" hx-swap="none" class="page-action"><input type="hidden" name="repo" value="{{.PR.Repo}}"><input type="hidden" name="number" value="{{.PR.Number}}"><input type="hidden" name="from" value="details"><button class="btn-sm btn-quiet">{{if eq .Review.Status "on demand"}}Review{{else}}Re-run review{{end}}</button></form>
 {{end}}</div>
 </div>
-<div id="update-slot" role="status" hx-get="/pr/{{.PR.Repo}}/{{.PR.Number}}/status?results={{.Results}}&amp;head={{.PR.HeadSHA}}&amp;view={{.View}}" hx-trigger="every 15s" hx-swap="innerHTML"></div>
+<div id="update-slot" role="status" hx-get="/pr/{{.PR.Repo}}/{{.PR.Number}}/status?results={{.Results}}&amp;head={{.PR.HeadSHA}}&amp;reviewed={{reviewed .Review}}&amp;view={{.View}}" hx-trigger="every 15s" hx-swap="innerHTML"></div>
 {{if .Review.Outdated}}<p class="alert alert-warning"><span>These results are for commit <code class="sha">{{short .Review.HeadSHA}}</code>; the pull request is now at <code class="sha">{{short .PR.HeadSHA}}</code>. {{if .PR.Draft}}Draft: click Re-run to review the new commits.{{else}}A new review is queued {{.QuietPeriod}} after the last push.{{end}}</span></p>
 {{end}}{{with .Submitted}}<p class="alert alert-success" role="status"><span>{{.}}</span></p>
 {{end}}<div class="decision-bar{{if .Compact}} compact{{end}}">
@@ -189,7 +189,7 @@
 {{define "editor-actions"}}<div class="editor-actions" id="ea-{{.ID}}">{{if .Draft.PostedURL}}<a class="posted" href="{{.Draft.PostedURL}}">Posted</a>{{else}}<button class="btn-sm{{if .Draft.InReview}} btn-quiet{{end}}" type="button" hx-post="/pr/{{.Report.Repo}}/{{.Report.Number}}/drafts/{{.ID}}/include" hx-vals='{"include": "{{if .Draft.InReview}}0{{else}}1{{end}}"}'{{if comment .ID}} hx-include="closest .editor"{{end}} hx-target="#ea-{{.ID}}" hx-swap="outerHTML">{{if .Draft.InReview}}Remove from review{{else}}Add to review{{end}}</button>
 {{if .Draft.OutdatedFrom}}<button class="btn-sm btn-quiet" type="button" hx-put="/pr/{{.Report.Repo}}/{{.Report.Number}}/drafts/{{.ID}}" hx-vals='{"text": ""}' hx-include="closest .editor" hx-target="#es-{{.ID}}" hx-swap="outerHTML">Discard</button>
 {{end}}<span class="editor-status" id="es-{{.ID}}"></span>{{end}}</div>{{end}}
-{{define "update"}}<div class="alert alert-info"><span>{{.Text}}</span>{{if .Reload}} <form method="post" action="/pr/{{.PR.Repo}}/{{.PR.Number}}/reload" hx-post="/pr/{{.PR.Repo}}/{{.PR.Number}}/reload" hx-swap="none" class="page-action"><input type="hidden" name="view" value="{{.View}}"><button id="reload-review" class="btn-sm">Reload review</button></form>{{end}}</div>{{end}}
+{{define "update"}}<div class="alert alert-info"><span>{{.Text}}</span>{{if .Reload}} <form method="post" action="/pr/{{.PR.Repo}}/{{.PR.Number}}/reload" hx-post="/pr/{{.PR.Repo}}/{{.PR.Number}}/reload" hx-swap="none" class="page-action"><input type="hidden" name="view" value="{{.View}}"><button id="reload-review" class="btn-sm">Reload review</button></form>{{end}}</div>{{with .Commits}}{{template "commits" .}}{{end}}{{end}}{{define "commits"}}<li id="pr-commits"{{if and .Reviewed .Head (ne .Reviewed .Head)}} class="commits-new"{{end}}{{if not (or .Reviewed .Head)}} hidden{{end}}{{if .OOB}} hx-swap-oob="true"{{end}}>{{if .Reviewed}}Reviewed <a href="https://github.com/{{.Repo}}/commit/{{.Reviewed}}"><code class="sha" title="{{.Reviewed}}">{{short .Reviewed}}</code></a>{{if eq .Reviewed .Head}} (current head){{else if .Head}} · {{end}}{{end}}{{if and .Head (ne .Reviewed .Head)}}Head <a href="https://github.com/{{.Repo}}/commit/{{.Head}}"><code class="sha" title="{{.Head}}">{{short .Head}}</code></a>{{if .Reviewed}} (new commits since review){{end}}{{end}}</li>{{end}}
 {{define "stale"}}{{with .ID}}<span class="editor-status" id="es-{{.}}" hx-swap-oob="true">Not saved</span>{{end}}{{template "pending-error" .}}{{end}}
 {{define "pending-error"}}<div id="pending-error" role="alert" hx-swap-oob="true">{{with .Error}}<p class="alert alert-error"><span>{{.}}</span></p>{{end}}</div>{{end}}
 {{define "checked"}}{{template "check" .Item}}{{template "progress" .Details}}{{template "pending-error" .}}{{end}}
