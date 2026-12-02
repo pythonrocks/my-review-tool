@@ -1000,7 +1000,7 @@ type indexData struct {
 	Repositories []string
 	Poll         pollSnapshot
 	Filter       dashFilter
-	Query        string // Filter.query(): empty when no filter is active
+	Query        string // Filter.query(): empty for the default filter
 	Orgs, Repos  []string
 	Authors      []string
 	Rows         []pullRequest        // Poll.PRs that match Filter
@@ -1011,7 +1011,8 @@ type indexData struct {
 	OOB          bool                 // the "poll" template renders the poller as an htmx out-of-band swap
 }
 
-// dashFilter is the dashboard filters of a GET / query; the zero value filters nothing.
+// dashFilter is the dashboard filters of a GET / query; the zero value filters nothing,
+// but parseFilter of an empty query turns Hide skipped on (the default).
 type dashFilter struct {
 	Org, Repo, Author               string
 	Risk, Rec                       []string // sorted, deduplicated, no empty values
@@ -1022,7 +1023,9 @@ type dashFilter struct {
 var recTokens = map[string]string{"human": recHuman, "automated": recAutomated}
 
 // parseFilter reads the filter parameters of an untrusted query: first value for org, repo and author,
-// every non-empty risk and rec value, and only "1" turns a boolean on. Values are not checked; unknown ones match nothing.
+// every non-empty risk and rec value, and only "1" turns a boolean on. Hide skipped is on when its parameter is absent
+// or any value is "1": the form sends a hidden "0" before the checkbox, so unchecked arrives as "0" alone.
+// Values are not checked; unknown ones match nothing.
 func parseFilter(v url.Values) dashFilter {
 	multi := func(vs []string) []string {
 		vs = slices.DeleteFunc(slices.Clone(vs), func(s string) bool { return s == "" })
@@ -1030,10 +1033,10 @@ func parseFilter(v url.Values) dashFilter {
 		return slices.Compact(vs)
 	}
 	return dashFilter{Org: v.Get("org"), Repo: v.Get("repo"), Author: v.Get("author"), Risk: multi(v["risk"]), Rec: multi(v["rec"]),
-		Mine: v.Get("mine") == "1", HideSkipped: v.Get("hideskipped") == "1", HideApproved: v.Get("hideapproved") == "1"}
+		Mine: v.Get("mine") == "1", HideSkipped: !v.Has("hideskipped") || slices.Contains(v["hideskipped"], "1"), HideApproved: v.Get("hideapproved") == "1"}
 }
 
-// query is the filter encoded as a URL query, built only from the parsed fields; empty when no filter is active.
+// query is the filter encoded as a URL query, built only from the parsed fields; empty for the default filter.
 func (f dashFilter) query() string {
 	v := url.Values{"risk": f.Risk, "rec": f.Rec}
 	for k, s := range map[string]string{"org": f.Org, "repo": f.Repo, "author": f.Author} {
@@ -1041,14 +1044,18 @@ func (f dashFilter) query() string {
 			v.Set(k, s)
 		}
 	}
-	for k, on := range map[string]bool{"mine": f.Mine, "hideskipped": f.HideSkipped, "hideapproved": f.HideApproved} {
+	for k, on := range map[string]bool{"mine": f.Mine, "hideapproved": f.HideApproved} {
 		if on {
 			v.Set(k, "1")
 		}
 	}
+	if !f.HideSkipped { // on is the default, so only off is written
+		v.Set("hideskipped", "0")
+	}
 	return v.Encode()
 }
 
+// active reports whether the filter differs from the default.
 func (f dashFilter) active() bool { return f.query() != "" }
 
 // filterChip is one removable active-filter value: a stable id from its parameter and value, its label, and the dashboard URL without it.
@@ -2238,7 +2245,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			fail(http.StatusNotFound, "pull request not on the dashboard")
 			return
 		}
-		var f dashFilter
+		f := parseFilter(nil) // the default filter when the field is unparsable
 		if v, err := url.ParseQuery(r.PostFormValue("filter")); err == nil {
 			f = parseFilter(v)
 		}
