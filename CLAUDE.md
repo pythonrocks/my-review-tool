@@ -19,9 +19,10 @@ make app        # build bin/myReview.app (universal, ad hoc signed)
 make dmg        # package bin/myReview.app into bin/myReview.dmg
 ```
 
-`go test ./...` and `make lint` must pass before a pull request. CI
-(`.github/workflows/ci.yml`) runs on pushes to `main` and on pull requests in
-the public repository; `.github/workflows/release.yml` makes releases there.
+`go test ./...` and `make lint` must pass locally before a pull request; CI
+does not run on feature and fix pull requests. CI (`.github/workflows/ci.yml`)
+runs in the public repository on pushes to `main`, on the release pull request,
+and when started by hand; `.github/workflows/release.yml` makes releases there.
 
 ## Dependencies and third-party notices (required)
 

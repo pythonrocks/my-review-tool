@@ -226,4 +226,4 @@ make lint   # gofmt, go vet, and go vet for Linux (-tags purego, Wails without c
 go test -race ./...
 ```
 
-`.github/workflows/ci.yml` (tests, lint, `make app`, `make dmg`, DMG as an artifact) runs on pushes to `main`, on pull requests, and when started by hand.
+`.github/workflows/ci.yml` (tests, lint, `make app`, `make dmg`, DMG as an artifact) runs on pushes to `main`, on the release pull request, and when started by hand. It does not run on other pull requests; run `go test ./...` and `make lint` locally before opening one.
