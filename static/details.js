@@ -55,8 +55,9 @@
     var f = e.detail.formData;
     if (!f.has("results") && !/[?&]results=/.test(e.detail.path)) f.set("results", document.body.dataset.results || "");
     // the update banner must not reload the page under an open dialog or text being typed
-    var dialog = document.getElementById("dialog-slot"), active = document.activeElement;
-    if (e.detail.elt.id === "update-slot" && ((dialog && dialog.children.length) || (active && active.tagName === "TEXTAREA"))) f.set("busy", "1");
+    // a closed dialog stays in #dialog-slot ("Back to review" only drops the open attribute), so check for an open one
+    var active = document.activeElement;
+    if (e.detail.elt.id === "update-slot" && (document.querySelector("#dialog-slot dialog[open]") || (active && active.tagName === "TEXTAREA"))) f.set("busy", "1");
   });
 
   // Re-run and Reload review answer with HX-Redirect; any error shows in the page's alert row instead.
