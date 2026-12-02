@@ -72,6 +72,8 @@ A done or failed result is **outdated** when it was produced for an older commit
 
 After every poll, a **ready** PR with an outdated result is queued once its head has stayed unchanged for `quiet_period` (default 5 minutes); every new push restarts the wait. Pushes are seen on polls (every 60 s), so a re-review starts up to a minute after the quiet period ends. A **draft** with an outdated result is never queued automatically: Re-run it, or mark it ready, which queues it once its quiet period has passed (normally at once). Marking a PR as draft does not stop a queued or running review, but an outdated result waiting for its quiet period stays as it is. If the head returns to the reviewed commit (for example after a force-push), the result is current again and nothing is queued. Re-run works on any PR at any time and skips the quiet period. Queuing clears the outdated result, as a re-run does.
 
+The details page header shows the commits next to the status badge. When the reviewed commit (of a done or failed result) is the PR's head, it reads `Reviewed <sha> (current head)`. When the head has moved on, it reads `Reviewed <sha> · Head <sha> (new commits since review)` in amber. Without a done or failed result (queued, running, on demand, skipped, never reviewed) it shows only `Head <sha>`; with an empty head only `Reviewed <sha>`. Each sha shows the full sha as a tooltip and links to the commit on GitHub. The page checks for updates every 15 s, so the item updates within 15 s of the poll that sees the new head, without a reload.
+
 ### Risk assessment
 
 The risk agent gets the same input as the review agents (see [Review agents](configuration.md#review-agents)), followed by:

@@ -70,6 +70,24 @@ var funcs = template.FuncMap{
 	"comment":     func(id string) bool { return commentNo(id) > 0 },
 	"runMetrics":  newRunView,
 	"compact":     func(n int) string { return formatTokens(int64(n)) },
+	"reviewed":    reviewedSHA,
+	"commits": func(repo, reviewed, head string) commitsData {
+		return commitsData{Repo: repo, Reviewed: reviewed, Head: head}
+	},
+}
+
+// commitsData is the details header item with the reviewed and the current head commit; OOB on a status poll.
+type commitsData struct {
+	Repo, Reviewed, Head string
+	OOB                  bool
+}
+
+// reviewedSHA is the commit of a done or failed result; empty otherwise.
+func reviewedSHA(st jobStatus) string {
+	if st.Status == statusDone || st.Status == statusFailed {
+		return st.HeadSHA
+	}
+	return ""
 }
 
 // rowData is one dashboard row, rendered by the "row" template for the list and for an htmx Re-run.
@@ -1514,7 +1532,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		}
 		renderDetails(w, r, pr)
 	})
-	// GET …/status?results=&head= is the details page's update banner: new results since the page's results, or a
+	// GET …/status?results=&head=&reviewed= is the details page's update banner: new results since the page's results, or a
 	// new head since its head; 204 otherwise. It reads only memory and the pending store, never GitHub.
 	mux.HandleFunc("GET /pr/{owner}/{name}/{number}/status", func(w http.ResponseWriter, r *http.Request) {
 		pr, ok := pathPR(r)
@@ -1529,6 +1547,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			PR         pullRequest
 			View, Text string
 			Reload     bool
+			Commits    *commitsData
 		}{PR: pr, View: "list"}
 		if qv.Get("view") == "diff" {
 			b.View = "diff"
@@ -1564,6 +1583,9 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		default:
 			w.WriteHeader(http.StatusNoContent)
 			return
+		}
+		if !b.Reload { // a new head: the header item shows the page's reviewed commit (not st's, which a new job clears) and the new head
+			b.Commits = &commitsData{Repo: pr.Repo, Reviewed: qv.Get("reviewed"), Head: pr.HeadSHA, OOB: true}
 		}
 		writeHTML(w, http.StatusOK, "update", b)
 	})
