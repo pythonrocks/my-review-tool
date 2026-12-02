@@ -27,7 +27,7 @@
 <fieldset class="seg"><legend class="visually-hidden">Risk</legend><input class="visually-hidden" type="checkbox" id="f-risk-low" name="risk" value="Low"{{if has .Filter.Risk "Low"}} checked{{end}}><label for="f-risk-low"><span class="meter risk-low"></span>Low</label><input class="visually-hidden" type="checkbox" id="f-risk-medium" name="risk" value="Medium"{{if has .Filter.Risk "Medium"}} checked{{end}}><label for="f-risk-medium"><span class="meter risk-medium"></span>Medium</label><input class="visually-hidden" type="checkbox" id="f-risk-high" name="risk" value="High"{{if has .Filter.Risk "High"}} checked{{end}}><label for="f-risk-high"><span class="meter risk-high"></span>High</label></fieldset>
 <fieldset class="seg"><legend class="visually-hidden">Recommendation</legend><input class="visually-hidden" type="checkbox" id="f-rec-human" name="rec" value="human"{{if has .Filter.Rec "human"}} checked{{end}}><label for="f-rec-human" title="Human review required"><span class="rec rec-human"></span><span class="visually-hidden">Human review required</span></label><input class="visually-hidden" type="checkbox" id="f-rec-auto" name="rec" value="automated"{{if has .Filter.Rec "automated"}} checked{{end}}><label for="f-rec-auto" title="Automated review is sufficient"><span class="rec rec-auto"></span><span class="visually-hidden">Automated review is sufficient</span></label></fieldset>
 <input class="visually-hidden" type="checkbox" id="f-mine" name="mine" value="1"{{if .Filter.Mine}} checked{{end}}><label class="toggle" for="f-mine" title="Only PRs requesting my review">Requested <span aria-hidden="true">⭐</span></label>
-<input class="visually-hidden" type="checkbox" id="f-hideskipped" name="hideskipped" value="1"{{if .Filter.HideSkipped}} checked{{end}}><label class="toggle" for="f-hideskipped">Hide skipped</label>
+<input type="hidden" name="hideskipped" value="0"><input class="visually-hidden" type="checkbox" id="f-hideskipped" name="hideskipped" value="1"{{if .Filter.HideSkipped}} checked{{end}}><label class="toggle" for="f-hideskipped">Hide skipped</label>
 <input class="visually-hidden" type="checkbox" id="f-hideapproved" name="hideapproved" value="1"{{if .Filter.HideApproved}} checked{{end}}><label class="toggle" for="f-hideapproved" title="Hide approved by me">Hide approved</label>
 <button class="btn-sm apply">Apply</button>
 </form>
@@ -36,7 +36,7 @@
 </main>
 </body>
 </html>
-{{define "list"}}{{if .Query}}<p class="filter-summary"><span>Showing {{len .Rows}} of {{len .Poll.PRs}} pull requests, {{.Hidden}} hidden by filters.</span>{{range .Chips}} <a class="filter-link" id="{{.ID}}" href="{{.Href}}" aria-label="Remove filter {{.Label}}">{{.Label}} <span aria-hidden="true">×</span></a>{{end}} <a class="filter-link" id="clear-filters" href="/">Clear filters</a></p>
+{{define "list"}}{{if or .Query .Hidden}}<p class="filter-summary"><span>Showing {{len .Rows}} of {{len .Poll.PRs}} pull requests, {{.Hidden}} hidden by filters.</span>{{range .Chips}} <a class="filter-link" id="{{.ID}}" href="{{.Href}}" aria-label="Remove filter {{.Label}}">{{.Label}} <span aria-hidden="true">×</span></a>{{end}}{{if .Query}} <a class="filter-link" id="clear-filters" href="/">Clear filters</a>{{end}}</p>
 {{end}}{{if not .Poll.FirstPollDone}}<p class="alert alert-info"><span>Loading pull requests…</span></p>
 {{else if not .Poll.PRs}}<p class="muted">No open pull requests.</p>
 {{else if not .Rows}}<p class="muted">{{if eq .Query "mine=1"}}No open pull requests request your review.{{else}}No open pull requests match the filters.{{end}}</p>
@@ -54,7 +54,7 @@
 {{end}}<section class="watched">
 <h2>Watched repositories</h2>
 {{if .Repositories}}<ul class="repos">
-{{range .Repositories}}<li><a id="repo-{{.}}" href="https://github.com/{{.}}">{{.}}</a>{{with index $.Poll.Errors .}} <span class="repo-error">— error: {{.}}</span>{{end}}</li>
+{{range .Repositories}}<li><a id="repo-{{.}}" href="https://github.com/{{.}}">{{.}}</a>{{if index $.Pending .}} <span class="muted">— loading pull requests…</span>{{else}}{{with index $.Poll.Errors .}} <span class="repo-error">— error: {{.}}</span>{{end}}{{end}}</li>
 {{end}}</ul>{{else}}<p><a href="/settings">Add repositories in Settings</a></p>{{end}}
 </section>
 {{end}}{{define "oob"}}<div id="poll-status" hx-swap-oob="true">{{template "status" .}}</div>

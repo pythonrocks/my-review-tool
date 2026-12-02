@@ -19,12 +19,17 @@ func TestParseFilterAndQuery(t *testing.T) {
 		active    bool
 	}{
 		{"", "", false},
-		{"other=1&mine=0&mine=x&hideskipped=yes&hideapproved=true&org=&risk=&rec=", "", false},
+		{"other=1&mine=0&mine=x&hideapproved=true&org=&risk=&rec=", "", false},
+		{"hideskipped=0", "hideskipped=0", true},
+		{"hideskipped=yes", "hideskipped=0", true}, // any value other than 1 is off
+		{"hideskipped=", "hideskipped=0", true},
+		{"hideskipped=0&hideskipped=1", "", false}, // the form's hidden field plus the checked box
+		{"hideskipped=1", "", false},
 		{"mine=1", "mine=1", true},
 		{"mine=1&mine=0", "mine=1", true}, // first value
 		{"org=a&org=b&repo=a/x&author=app/bot", "author=app%2Fbot&org=a&repo=a%2Fx", true},
 		{"risk=High&risk=High&risk=bogus&risk=Low&rec=x&rec=human&rec=human", "rec=human&rec=x&risk=High&risk=Low&risk=bogus", true},
-		{"hideskipped=1&hideapproved=1", "hideapproved=1&hideskipped=1", true},
+		{"hideskipped=1&hideapproved=1", "hideapproved=1", true},
 		{"org=%3Cscript%3E%26repo%3D%2F%2Fevil", "org=%3Cscript%3E%26repo%3D%2F%2Fevil", true},
 	} {
 		v, err := url.ParseQuery(c.raw)
@@ -156,7 +161,7 @@ func TestIndexFilters(t *testing.T) {
 		rec := serve(cfg, "myreview.json", p, q, localReq(http.MethodGet, path, ""))
 		return rec.Code, rec.Body.String()
 	}
-	_, all := page("/")
+	_, all := page("/?hideskipped=0")
 	order := rowIDs(all)
 	if len(order) != 5 {
 		t.Fatalf("want 5 rows unfiltered, got %v", order)
@@ -166,10 +171,11 @@ func TestIndexFilters(t *testing.T) {
 		want []string // in any order; the page must keep the unfiltered order
 	}{
 		{"/?org=acme", []string{"acme/web#1", "acme/web#2"}},
-		{"/?org=Acme2", []string{"Acme2/api#3"}},
+		{"/?org=Acme2&hideskipped=0", []string{"Acme2/api#3"}},
+		{"/?org=Acme2", nil}, // Acme2/api#3 is skipped, hidden by default
 		{"/?repo=other/x", []string{"other/x#5", "other/x#4"}},
 		{"/?author=alice", []string{"acme/web#1", "other/x#4"}},
-		{"/?author=app/dependabot", []string{"Acme2/api#3"}},
+		{"/?author=app/dependabot&hideskipped=0", []string{"Acme2/api#3"}},
 		{"/?risk=High", []string{"acme/web#1"}},
 		{"/?risk=Medium&risk=Low", []string{"other/x#5", "acme/web#2"}},
 		{"/?rec=human", []string{"acme/web#1"}},
@@ -177,15 +183,19 @@ func TestIndexFilters(t *testing.T) {
 		{"/?rec=automated&rec=human", []string{"acme/web#1", "acme/web#2", "other/x#5"}},
 		{"/?mine=1", []string{"acme/web#1", "other/x#5"}},
 		{"/?hideskipped=1", []string{"acme/web#1", "acme/web#2", "other/x#4", "other/x#5"}},
-		{"/?hideapproved=1", []string{"acme/web#1", "Acme2/api#3", "other/x#4", "other/x#5"}},
+		{"/?hideapproved=1&hideskipped=0", []string{"acme/web#1", "Acme2/api#3", "other/x#4", "other/x#5"}},
 		{"/?org=acme&risk=Medium&risk=High&hideskipped=1", []string{"acme/web#1", "acme/web#2"}},
 		{"/?org=other&risk=Medium&risk=High&hideskipped=1", nil},
 		{"/?risk=bogus", nil},
 		{"/?rec=x", nil},
 		{"/?org=%3Cscript%3Ealert(1)%3C%2Fscript%3E", nil},
 		{"/?repo=gone/repo", nil},
-		{"/?mine=x", order},
-		{"/?mine=0", order},
+		{"/?hideskipped=0", order},
+		{"/?hideskipped=yes", order},
+		{"/", []string{"acme/web#1", "acme/web#2", "other/x#4", "other/x#5"}},
+		{"/?hideskipped=0&hideskipped=1", []string{"acme/web#1", "acme/web#2", "other/x#4", "other/x#5"}},
+		{"/?mine=x&hideskipped=0", order},
+		{"/?mine=0&hideskipped=0", order},
 	} {
 		code, body := page(c.path)
 		var want []string
@@ -200,10 +210,12 @@ func TestIndexFilters(t *testing.T) {
 		if c.want != nil && len(c.want) != len(want) {
 			t.Fatalf("%s: test expects rows not on the page: %v", c.path, c.want)
 		}
-		active := !slices.Equal(c.want, order)
-		line := fmt.Sprintf(`<p class="filter-summary"><span>Showing %d of 5 pull requests, %d hidden by filters.</span> <a class="filter-link" id="chip-`, len(want), 5-len(want))
-		if strings.Contains(body, line) != active || strings.Contains(body, ` <a class="filter-link" id="clear-filters" href="/">Clear filters</a></p>`) != active {
-			t.Errorf("%s: active-filters line shown = %v, want %v (%q):\n%s", c.path, strings.Contains(body, line), active, line, body)
+		u, _ := url.Parse(c.path)
+		query := parseFilter(u.Query()).query()
+		summary := query != "" || len(want) < 5 // also on the default / while it hides skipped PRs
+		line := fmt.Sprintf(`<p class="filter-summary"><span>Showing %d of 5 pull requests, %d hidden by filters.</span> <a class="filter-link" id="`, len(want), 5-len(want))
+		if strings.Contains(body, line) != summary || strings.Contains(body, ` <a class="filter-link" id="clear-filters" href="/">Clear filters</a></p>`) != (query != "") {
+			t.Errorf("%s: active-filters line shown = %v, want %v, Clear filters want %v (%q):\n%s", c.path, strings.Contains(body, line), summary, query != "", line, body)
 		}
 		if len(want) == 0 && !strings.Contains(body, `<p class="muted">No open pull requests match the filters.</p>`) {
 			t.Errorf("%s: want the no-match message:\n%s", c.path, body)
@@ -222,12 +234,17 @@ func TestIndexFilterForm(t *testing.T) {
 		`<input class="visually-hidden" type="checkbox" id="f-risk-high" name="risk" value="High"><label for="f-risk-high"><span class="meter risk-high"></span>High</label></fieldset>`,
 		`<fieldset class="seg"><legend class="visually-hidden">Recommendation</legend><input class="visually-hidden" type="checkbox" id="f-rec-human" name="rec" value="human"><label for="f-rec-human" title="Human review required"><span class="rec rec-human"></span><span class="visually-hidden">Human review required</span></label>`,
 		`<input class="visually-hidden" type="checkbox" id="f-rec-auto" name="rec" value="automated"><label for="f-rec-auto" title="Automated review is sufficient"><span class="rec rec-auto"></span><span class="visually-hidden">Automated review is sufficient</span></label></fieldset>`,
-		`<input class="visually-hidden" type="checkbox" id="f-hideskipped" name="hideskipped" value="1"><label class="toggle" for="f-hideskipped">Hide skipped</label>`,
+		`<input type="hidden" name="hideskipped" value="0"><input class="visually-hidden" type="checkbox" id="f-hideskipped" name="hideskipped" value="1" checked><label class="toggle" for="f-hideskipped">Hide skipped</label>`,
 		`<input class="visually-hidden" type="checkbox" id="f-hideapproved" name="hideapproved" value="1"><label class="toggle" for="f-hideapproved" title="Hide approved by me">Hide approved</label>`,
 		`<form class="filters" method="get" action="/" hx-get="/" hx-trigger="change, submit" hx-target="#pr-rows" hx-sync="#pr-list:replace">`,
 		`<button class="btn-sm apply">Apply</button>`)
-	if strings.Contains(body, " selected") || strings.Contains(body, " checked") {
-		t.Errorf("unfiltered page selects or checks a filter:\n%s", body)
+	if strings.Contains(body, " selected") || strings.Count(body, " checked") != 1 {
+		t.Errorf("default page selects or checks a filter other than Hide skipped:\n%s", body)
+	}
+	body = serve(cfg, "myreview.json", p, q, localReq(http.MethodGet, "/?hideskipped=0", "")).Body.String()
+	mustContain(t, body, `<input type="hidden" name="hideskipped" value="0"><input class="visually-hidden" type="checkbox" id="f-hideskipped" name="hideskipped" value="1"><label`)
+	if strings.Contains(body, " checked") {
+		t.Errorf("hideskipped=0 page checks a filter:\n%s", body)
 	}
 
 	// The choices come from every PR, not the filtered rows; the current filters are selected and checked.
@@ -341,7 +358,8 @@ func TestFilterChips(t *testing.T) {
 		return parseFilter(v).chips()
 	}
 	got := chips("risk=Low&risk=High&org=a")
-	want := []filterChip{{"chip-org-a", "Org: a", "/?risk=High&risk=Low"}, {"chip-risk-High", "Risk: High", "/?org=a&risk=Low"}, {"chip-risk-Low", "Risk: Low", "/?org=a&risk=High"}}
+	want := []filterChip{{"chip-org-a", "Org: a", "/?risk=High&risk=Low"}, {"chip-risk-High", "Risk: High", "/?org=a&risk=Low"}, {"chip-risk-Low", "Risk: Low", "/?org=a&risk=High"},
+		{"chip-hideskipped-1", "Hide skipped", "/?hideskipped=0&org=a&risk=High&risk=Low"}}
 	if !slices.Equal(got, want) {
 		t.Errorf("multi-value chips = %v, want %v", got, want)
 	}
@@ -354,13 +372,22 @@ func TestFilterChips(t *testing.T) {
 		"Requested", "Hide skipped", "Hide approved"}; !slices.Equal(labels, wantL) {
 		t.Errorf("chip order = %q, want %q", labels, wantL)
 	}
-	if got := chips("mine=1"); !slices.Equal(got, []filterChip{{"chip-mine-1", "Requested", "/"}}) {
-		t.Errorf("only value chip = %v, want href /", got)
+	if got := chips("mine=1"); !slices.Equal(got, []filterChip{{"chip-mine-1", "Requested", "/"}, {"chip-hideskipped-1", "Hide skipped", "/?hideskipped=0&mine=1"}}) {
+		t.Errorf("only non-default value chip = %v, want href /", got)
 	}
-	if got := chips("risk=bogus&rec=x"); !slices.Equal(got, []filterChip{{"chip-risk-bogus", "Risk: bogus", "/?rec=x"}, {"chip-rec-x", "Recommendation: x", "/?risk=bogus"}}) {
+	if got := chips("risk=bogus&rec=x&hideskipped=0"); !slices.Equal(got, []filterChip{{"chip-risk-bogus", "Risk: bogus", "/?hideskipped=0&rec=x"}, {"chip-rec-x", "Recommendation: x", "/?hideskipped=0&risk=bogus"}}) {
 		t.Errorf("unknown value chips = %v", got)
 	}
-	if got := chips(""); got != nil {
+	if got := chips("org=a"); !slices.Equal(got, []filterChip{{"chip-org-a", "Org: a", "/"}, {"chip-hideskipped-1", "Hide skipped", "/?hideskipped=0&org=a"}}) {
+		t.Errorf("org=a chips = %v", got)
+	}
+	if got := chips("org=a&hideskipped=0"); !slices.Equal(got, []filterChip{{"chip-org-a", "Org: a", "/?hideskipped=0"}}) {
+		t.Errorf("org=a&hideskipped=0 chips = %v", got)
+	}
+	if got := chips(""); !slices.Equal(got, []filterChip{{"chip-hideskipped-1", "Hide skipped", "/?hideskipped=0"}}) {
+		t.Errorf("default chips = %v", got)
+	}
+	if got := chips("hideskipped=0"); got != nil {
 		t.Errorf("no filter chips = %v", got)
 	}
 
@@ -369,7 +396,8 @@ func TestFilterChips(t *testing.T) {
 	body := serve(cfg, "myreview.json", p, q, localReq(http.MethodGet, "/?risk=Low&risk=High&org=a&risk=%3Cb%3E", "")).Body.String()
 	mustContain(t, body,
 		`<a class="filter-link" id="chip-risk-&lt;b&gt;" href="/?org=a&amp;risk=High&amp;risk=Low" aria-label="Remove filter Risk: &lt;b&gt;">Risk: &lt;b&gt; <span aria-hidden="true">×</span></a>`,
-		` <a class="filter-link" id="chip-risk-Low" href="/?org=a&amp;risk=%3Cb%3E&amp;risk=High" aria-label="Remove filter Risk: Low">Risk: Low <span aria-hidden="true">×</span></a> <a class="filter-link" id="clear-filters" href="/">Clear filters</a></p>`)
+		` <a class="filter-link" id="chip-risk-Low" href="/?org=a&amp;risk=%3Cb%3E&amp;risk=High" aria-label="Remove filter Risk: Low">Risk: Low <span aria-hidden="true">×</span></a>`,
+		` <a class="filter-link" id="chip-hideskipped-1" href="/?hideskipped=0&amp;org=a&amp;risk=%3Cb%3E&amp;risk=High&amp;risk=Low" aria-label="Remove filter Hide skipped">Hide skipped <span aria-hidden="true">×</span></a> <a class="filter-link" id="clear-filters" href="/">Clear filters</a></p>`)
 	if strings.Contains(body, "<b>") {
 		t.Errorf("chip label echoed unescaped:\n%s", body)
 	}
@@ -396,7 +424,8 @@ func TestIndexPoller(t *testing.T) {
 		{"/?risk=High&org=acme&org=x", "org=acme&amp;risk=High", 60, []string{"acme/web#1"}}, // other/x#4 queued but filtered out
 		{"/?org=other", "org=other", 10, []string{"other/x#5", "other/x#4"}},                 // other/x#4 queued and visible
 		{"/", "", 10, nil},
-		{"/?hideskipped=1&rec=automated", "hideskipped=1&amp;rec=automated", 60, []string{"other/x#5", "acme/web#2"}},
+		{"/?hideskipped=1&rec=automated", "rec=automated", 60, []string{"other/x#5", "acme/web#2"}},
+		{"/?hideskipped=0", "hideskipped=0", 10, []string{"acme/web#1", "other/x#5", "acme/web#2", "other/x#4", "Acme2/api#3"}}, // skipped Acme2/api#3 stays visible on polls
 	} {
 		filter := req(c.path, "HX-Request", "true")
 		poll := req(c.path, "HX-Request", "true", "HX-Trigger", "pr-poll")
@@ -421,12 +450,15 @@ func TestIndexPoller(t *testing.T) {
 			}
 		}
 	}
+	if push := req("/?hideskipped=0", "HX-Request", "true").Header().Get("HX-Push-Url"); push != "/?hideskipped=0" {
+		t.Errorf("hideskipped=0: HX-Push-Url %q, want /?hideskipped=0", push)
+	}
 	mustContain(t, req("/?risk=High&org=acme", "HX-Request", "true").Body.String(), `<a id="pr-acme/web-1" href=`, ` id="chip-org-acme" `, ` id="chip-risk-High" `,
 		`<a class="filter-link" id="clear-filters" href="/">`, `<div id="poll-status" hx-swap-oob="true">`, `<a id="repo-acme/web" href=`)
-	// running counts like queued; before the first poll the list is loading
+	// running counts like queued; before the first poll every repository is pending
 	q.jobs[prKey(pullRequest{Repo: "acme/web", Number: 1})].Status = statusRunning
 	mustContain(t, req("/?org=acme", "HX-Request", "true").Body.String(), poller("org=acme", 10))
-	mustContain(t, get(t, cfg, "myreview.json", "/?org=x").Body.String(), "Loading pull requests…", poller("org=x", 10))
+	mustContain(t, get(t, cfg, "myreview.json", "/?org=x").Body.String(), "Loading pull requests…", poller("org=x", 2))
 }
 
 // Fragments carry the page status out of band, so errors refresh with the rows; the full page has no meta refresh outside noscript.

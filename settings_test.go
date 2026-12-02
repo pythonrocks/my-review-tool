@@ -391,6 +391,30 @@ func TestSetReposWakesAndForgets(t *testing.T) {
 	}
 }
 
+// A repository added while a poll runs is fetched by the next poll at once, not after pollInterval.
+func TestSetReposAddDuringPoll(t *testing.T) {
+	release := make(chan struct{})
+	b := &blockingFetch{entered: make(chan string, 10), block: map[string]chan struct{}{"a/b": release}}
+	p := newPoller([]string{"a/b"}, b.fetch, noLogin)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go p.run(ctx)
+	nextFetch(t, b.entered)
+	p.setRepos([]string{"a/b", "o/r"})
+	close(release)
+	timeout := time.After(time.Second) // far below pollInterval
+	for {
+		select {
+		case r := <-b.entered:
+			if r == "o/r" {
+				return
+			}
+		case <-timeout:
+			t.Fatal("o/r not fetched within 1 s of setRepos during a poll")
+		}
+	}
+}
+
 func TestSetReposDuringFetch(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		release := make(chan struct{})

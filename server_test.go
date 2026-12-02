@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -105,8 +106,8 @@ func TestIndex(t *testing.T) {
 	}
 	for _, want := range []string{
 		"<title>myReview</title>", `id="pr-list"`, "<h2>Watched repositories</h2>",
-		`<li><a id="repo-a/b" href="https://github.com/a/b">a/b</a></li>`,
-		`<li><a id="repo-c/d" href="https://github.com/c/d">c/d</a></li>`,
+		`<li><a id="repo-a/b" href="https://github.com/a/b">a/b</a> <span class="muted">— loading pull requests…</span></li>`,
+		`<li><a id="repo-c/d" href="https://github.com/c/d">c/d</a> <span class="muted">— loading pull requests…</span></li>`,
 		`<link rel="stylesheet" href="/myreview.css">`, `<header class="app-header">`, `<section class="watched">`, `<ul class="repos">`,
 	} {
 		if !strings.Contains(rec.Body.String(), want) {
@@ -232,6 +233,53 @@ func TestIndexGlobalHidesRepoErrors(t *testing.T) {
 	}
 }
 
+// addedRepo is a poller that fetched a/b, then got o/r added in Settings, and the config with both.
+func addedRepo(f *fakeFetch) (config, *poller) {
+	cfg := config{Repositories: []string{"a/b"}, Concurrency: 2}
+	p := newPoller(cfg.Repositories, f.fetch, noLogin)
+	p.poll(context.Background())
+	cfg.Repositories = []string{"a/b", "o/r"}
+	p.setRepos(cfg.Repositories)
+	return cfg, p
+}
+
+func TestIndexAddedRepoLoading(t *testing.T) {
+	f := &fakeFetch{prs: map[string][]pullRequest{"a/b": {{Repo: "a/b", Number: 1}}}}
+	cfg, p := addedRepo(f)
+	mustContain(t, bodyOf(t, cfg, p), `hx-trigger="every 2s`,
+		`<li><a id="repo-o/r" href="https://github.com/o/r">o/r</a> <span class="muted">— loading pull requests…</span></li>`,
+		`<li><a id="repo-a/b" href="https://github.com/a/b">a/b</a></li>`)
+	f.prs["o/r"] = []pullRequest{{Repo: "o/r", Number: 7, Title: "New", URL: "https://github.com/o/r/pull/7"}}
+	p.poll(context.Background())
+	body := bodyOf(t, cfg, p)
+	mustContain(t, body, `id="pr-o/r-7"`, `hx-trigger="every 60s`)
+	if strings.Contains(body, "loading pull requests") {
+		t.Errorf("fetched repository still loading:\n%s", body)
+	}
+}
+
+func TestIndexAddedRepoError(t *testing.T) {
+	f := &fakeFetch{errs: map[string]error{"o/r": errors.New("boom")}}
+	cfg, p := addedRepo(f)
+	p.poll(context.Background())
+	body := bodyOf(t, cfg, p)
+	mustContain(t, body, `<li><a id="repo-o/r" href="https://github.com/o/r">o/r</a> <span class="repo-error">— error: boom</span></li>`)
+	if strings.Contains(body, "loading pull requests") || strings.Contains(body, "every 2s") {
+		t.Errorf("failed repository is pending:\n%s", body)
+	}
+}
+
+func TestIndexAddedRepoGlobalError(t *testing.T) {
+	f := &fakeFetch{}
+	cfg, p := addedRepo(f)
+	f.errs = map[string]error{"a/b": globalError(msgGhNotLoggedIn), "o/r": globalError(msgGhNotLoggedIn)}
+	p.poll(context.Background())
+	body := bodyOf(t, cfg, p)
+	if strings.Contains(body, "loading pull requests") || strings.Contains(body, "every 2s") {
+		t.Errorf("o/r is not fetched but a global error shows, want nothing pending:\n%s", body)
+	}
+}
+
 // minePoller returns a polled poller with two requested PRs (a/b#1, c/d#3) and one not requested (a/b#2).
 func minePoller(cfg config, requested bool) *poller {
 	f := &fakeFetch{prs: map[string][]pullRequest{
@@ -274,7 +322,7 @@ func TestIndexFilterOn(t *testing.T) {
 	}
 	for _, want := range []string{
 		`<input class="visually-hidden" type="checkbox" id="f-mine" name="mine" value="1" checked><label class="toggle" for="f-mine" title="Only PRs requesting my review">Requested <span aria-hidden="true">⭐</span></label>`,
-		`<div id="pr-rows"><p class="filter-summary"><span>Showing 2 of 3 pull requests, 1 hidden by filters.</span> <a class="filter-link" id="chip-mine-1" href="/" aria-label="Remove filter Requested">Requested <span aria-hidden="true">×</span></a> <a class="filter-link" id="clear-filters" href="/">Clear filters</a></p>`,
+		`<div id="pr-rows"><p class="filter-summary"><span>Showing 2 of 3 pull requests, 1 hidden by filters.</span> <a class="filter-link" id="chip-mine-1" href="/" aria-label="Remove filter Requested">Requested <span aria-hidden="true">×</span></a> <a class="filter-link" id="chip-hideskipped-1" href="/?hideskipped=0&amp;mine=1" aria-label="Remove filter Hide skipped">Hide skipped <span aria-hidden="true">×</span></a> <a class="filter-link" id="clear-filters" href="/">Clear filters</a></p>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body missing %q:\n%s", want, body)
@@ -415,7 +463,9 @@ func TestRerun(t *testing.T) {
 	}{
 		{"filter kept", "repo=a/b&number=3&filter=mine%3D1", http.StatusSeeOther, "/?mine=1"},
 		{"no headers (curl)", "repo=a/b&number=3&filter=", http.StatusSeeOther, "/"},
-		{"filter re-encoded", "repo=a/b&number=3&filter=" + url.QueryEscape("rec=human&risk=high&org=a&risk=low&risk=high&hideskipped=1&rec=human"), http.StatusSeeOther, "/?hideskipped=1&org=a&rec=human&risk=high&risk=low"},
+		{"filter re-encoded", "repo=a/b&number=3&filter=" + url.QueryEscape("rec=human&risk=high&org=a&risk=low&risk=high&hideskipped=1&rec=human"), http.StatusSeeOther, "/?org=a&rec=human&risk=high&risk=low"},
+		{"hide skipped off kept", "repo=a/b&number=3&filter=" + url.QueryEscape("hideskipped=0&org=a"), http.StatusSeeOther, "/?hideskipped=0&org=a"},
+		{"hide skipped on is the default", "repo=a/b&number=3&filter=" + url.QueryEscape("hideskipped=1&org=a"), http.StatusSeeOther, "/?org=a"},
 		{"old mine field ignored", "repo=a/b&number=3&mine=1", http.StatusSeeOther, "/"},
 		{"filter no active value", "repo=a/b&number=3&filter=" + url.QueryEscape("mine=0&org=&foo=bar"), http.StatusSeeOther, "/"},
 		{"filter bad escape", "repo=a/b&number=3&filter=" + url.QueryEscape("org=a&repo=%zz"), http.StatusSeeOther, "/"},
@@ -596,7 +646,7 @@ func TestDetailsDone(t *testing.T) {
 	mustContain(t, body, `<link rel="stylesheet" href="/myreview.css">`, "<div class=\"page\">\n<a class=\"back-link\" href=\"/\">Back to the dashboard</a>",
 		`<script src="/static/htmx.min.js" defer></script>`, `<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"^(400|409|500|502)$","swap":true,"error":true},{"code":"[45]..","swap":false,"error":true}]}'>`,
 		`<h1 class="pr-title"><span class="repo">a/b</span> <span class="num">#3</span> </h1>`, "<li>Draft <strong>no</strong></li>",
-		"<li>Reviewed <code class=\"sha\">abc123</code></li>\n<li><span class=\"badge status-done\">done</span></li>",
+		`<li id="pr-commits">Reviewed <a href="https://github.com/a/b/commit/abc123"><code class="sha" title="abc123">abc123</code></a> (current head)</li>`+"\n<li><span class=\"badge status-done\">done</span></li>",
 		`<a class="gh-link" href="">Open on GitHub ↗</a>`,
 		`<input type="hidden" name="from" value="details"><button class="btn-sm btn-quiet">Re-run review</button></form>`,
 		"<div class=\"decision-bar\">\n<div class=\"verdict\">\n<span class=\"rec rec-human\">Human review required</span>\n<span class=\"badge risk risk-high\">High risk</span>\n"+
@@ -740,7 +790,7 @@ func TestDetailsStates(t *testing.T) {
 		badge := map[int]string{1: `<span class="badge status-queued">queued</span>`, 2: `<span class="badge status-running">running</span>`,
 			4: `<span class="badge status-failed">failed: code review: exit &lt;1&gt;</span>`, 5: `<span class="badge status-not-queued">not queued</span>`}[n]
 		mustContain(t, body, "<li>"+badge+"</li>", "</nav>\n<div id=\"dialog-slot\"></div>\n</div>\n</body>")
-		if strings.Contains(body, `http-equiv="refresh"`) || !strings.Contains(body, `<div id="update-slot" role="status" hx-get="/pr/a/b/`+strconv.Itoa(n)+`/status?results=`+resultID(q.statuses()[fmt.Sprintf("a/b#%d", n)])+`&amp;head=&amp;view=list" hx-trigger="every 15s" hx-swap="innerHTML"></div>`) {
+		if strings.Contains(body, `http-equiv="refresh"`) || !strings.Contains(body, `<div id="update-slot" role="status" hx-get="/pr/a/b/`+strconv.Itoa(n)+`/status?results=`+resultID(q.statuses()[fmt.Sprintf("a/b#%d", n)])+`&amp;head=&amp;reviewed=`+reviewedSHA(q.statuses()[fmt.Sprintf("a/b#%d", n)])+`&amp;view=list" hx-trigger="every 15s" hx-swap="innerHTML"></div>`) {
 			t.Errorf("#%d: a meta refresh or no update poller", n)
 		}
 		if strings.Contains(body, "Context") || strings.Contains(body, "Nothing to check") || strings.Contains(body, "Risk") || strings.Contains(body, "Reviewed") {
@@ -937,7 +987,7 @@ func TestIndexOrder(t *testing.T) {
 	}
 	p := newPoller(cfg.Repositories, (&fakeFetch{prs: byRepo}).fetch, noLogin)
 	p.poll(context.Background())
-	for path, want := range map[string][]string{"/": want, "/?mine=1": wantMine} {
+	for path, want := range map[string][]string{"/?hideskipped=0": want, "/?mine=1": wantMine} {
 		body := serve(cfg, "myreview.json", p, q, localReq(http.MethodGet, path, "")).Body.String()
 		last := -1
 		for _, w := range want {
@@ -960,7 +1010,13 @@ func skipSetup(t *testing.T) (config, *poller, *reviewQueue) {
 
 func TestIndexSkipped(t *testing.T) {
 	cfg, p, q := skipSetup(t)
+	// hidden by default, with the summary line and its chip to show it, but no Clear filters
 	body := serve(cfg, "myreview.json", p, q, localReq(http.MethodGet, "/", "")).Body.String()
+	mustContain(t, body, `hidden by filters.</span> <a class="filter-link" id="chip-hideskipped-1" href="/?hideskipped=0" aria-label="Remove filter Hide skipped">Hide skipped <span aria-hidden="true">×</span></a></p>`)
+	if strings.Contains(body, `id="details-a/b-5"`) || strings.Contains(body, "Clear filters") {
+		t.Errorf("default page shows the skipped PR or Clear filters:\n%s", body)
+	}
+	body = serve(cfg, "myreview.json", p, q, localReq(http.MethodGet, "/?hideskipped=0", "")).Body.String()
 	mustContain(t, body, `<td><span class="badge plain" title="skipped: label &#34;&lt;dep&gt;&#34; matches rule skip[1] ^&lt;dep&gt;$">skipped</span></td><td></td><td></td><td class="actions"><a class="btn btn-sm btn-quiet" id="details-a/b-5" href="/pr/a/b/5">Details</a> </td></tr>`)
 	if strings.Contains(body, `name="number" value="5"`) {
 		t.Errorf("Re-run button shown for a skipped PR:\n%s", body)
@@ -1318,4 +1374,51 @@ func TestPRSize(t *testing.T) {
 	if strings.Contains(d, "+1.2k") {
 		t.Error("details page still shows the old numbers")
 	}
+}
+
+// TestDetailsCommits: the header item with the reviewed and the current head commit.
+func TestDetailsCommits(t *testing.T) {
+	cfg, p, q, j := doneSetup(t)
+	withHead := func(sha string) *poller {
+		prs := slices.Clone(p.snapshot().PRs)
+		prs[2].HeadSHA = sha
+		np := newPoller(cfg.Repositories, (&fakeFetch{prs: map[string][]pullRequest{"a/b": prs}}).fetch, noLogin)
+		np.poll(context.Background())
+		return np
+	}
+	item := func(p *poller) string {
+		t.Helper()
+		_, body := details(t, cfg, p, q, "/pr/a/b/3")
+		_, s, ok := strings.Cut(body, `<li id="pr-commits"`)
+		if !ok {
+			t.Fatalf("no pr-commits item:\n%s", body)
+		}
+		s, _, _ = strings.Cut(s, "</li>")
+		return `<li id="pr-commits"` + s + "</li>"
+	}
+	link := func(sha string) string {
+		return `<a href="https://github.com/a/b/commit/` + sha + `"><code class="sha" title="` + sha + `">` + shortSHA(sha) + `</code></a>`
+	}
+	if got, want := item(p), `<li id="pr-commits">Reviewed `+link("abc123")+` (current head)</li>`; got != want {
+		t.Errorf("same sha = %s, want %s", got, want)
+	}
+	moved := withHead("def4567890")
+	if got, want := item(moved), `<li id="pr-commits" class="commits-new">Reviewed `+link("abc123")+` · Head `+link("def4567890")+` (new commits since review)</li>`; got != want {
+		t.Errorf("new head = %s, want %s", got, want)
+	}
+	if got, want := item(withHead("")), `<li id="pr-commits">Reviewed `+link("abc123")+`</li>`; got != want {
+		t.Errorf("empty head = %s, want %s", got, want)
+	}
+	for _, st := range []string{statusQueued, statusRunning, statusOnDemand} {
+		j.Status = st
+		if got, want := item(moved), `<li id="pr-commits">Head `+link("def4567890")+`</li>`; got != want {
+			t.Errorf("%s = %s, want %s", st, got, want)
+		}
+	}
+	if got, want := item(withHead("")), `<li id="pr-commits" hidden></li>`; got != want {
+		t.Errorf("no shas = %s, want %s", got, want)
+	}
+	j.Status = statusDone
+	_, other := details(t, cfg, withHead(`"<>&1234567890`), q, "/pr/a/b/3")
+	mustContain(t, other, `Head <a href="https://github.com/a/b/commit/%22%3c%3e&amp;1234567890"><code class="sha" title="&#34;&lt;&gt;&amp;1234567890">&#34;&lt;&gt;&amp;123</code></a>`)
 }

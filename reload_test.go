@@ -62,6 +62,9 @@ func TestStatusBanner(t *testing.T) {
 		` <form method="post" action="/pr/a/b/3/reload" hx-post="/pr/a/b/3/reload" hx-swap="none" class="page-action"><input type="hidden" name="view" value="diff"><button id="reload-review" class="btn-sm">Reload review</button></form></div>` {
 		t.Errorf("new results = %d %s", code, body)
 	}
+	if strings.Contains(body, "pr-commits") {
+		t.Errorf("new results carry the header item: %s", body)
+	}
 	if !auto("new results") {
 		t.Error("new results on a page with no results: no auto reload")
 	}
@@ -88,20 +91,25 @@ func TestStatusBanner(t *testing.T) {
 		t.Error("failed result on a page with no results: no auto reload")
 	}
 	failed := resultID(q.statuses()["a/b#3"])
-	if _, body := status(h, failed, "0000000"); body != `<div class="alert alert-info"><span>PR updated to abc123; review queued.</span></div>` {
+	headOnly := `<li id="pr-commits" hx-swap-oob="true">Head <a href="https://github.com/a/b/commit/abc123"><code class="sha" title="abc123">abc123</code></a></li>`
+	if _, body := status(h, failed, "0000000"); body != `<div class="alert alert-info"><span>PR updated to abc123; review queued.</span></div>`+headOnly {
 		t.Errorf("new head = %s", body)
 	}
 	j.Status = statusOnDemand
-	if _, body := status(h, failed, "0000000"); body != `<div class="alert alert-info"><span>PR updated to abc123; click Review to review it.</span></div>` {
+	if _, body := status(h, failed, "0000000"); body != `<div class="alert alert-info"><span>PR updated to abc123; click Review to review it.</span></div>`+headOnly {
 		t.Errorf("new head on demand = %s", body)
 	}
-	if _, body := status(h, "", "0000000"); body != `<div class="alert alert-info"><span>PR updated to abc123; click Review to review it.</span></div>` {
+	if _, body := status(h, "", "0000000"); body != `<div class="alert alert-info"><span>PR updated to abc123; click Review to review it.</span></div>`+headOnly {
 		t.Errorf("new head on demand, page with no results = %s", body)
 	}
 	j.Status, j.SkipRule = statusSkipped, 2
-	if _, body := status(h, failed, "0000000"); body != `<div class="alert alert-info"><span>PR updated to abc123; not reviewed (skipped by rule skip[2]).</span></div>` {
+	if _, body := status(h, failed, "0000000"); body != `<div class="alert alert-info"><span>PR updated to abc123; not reviewed (skipped by rule skip[2]).</span></div>`+headOnly {
 		t.Errorf("new head skipped = %s", body)
 	}
+	// the page's reviewed commit comes from the query, not from the status
+	_, body = send(h, http.MethodGet, "/pr/a/b/3/status?"+url.Values{"results": {failed}, "head": {"0000000"}, "reviewed": {"0000000"}}.Encode(), nil)
+	mustContain(t, body, `<li id="pr-commits" class="commits-new" hx-swap-oob="true">Reviewed <a href="https://github.com/a/b/commit/0000000"><code class="sha" title="0000000">0000000</code></a> · `+
+		`Head <a href="https://github.com/a/b/commit/abc123"><code class="sha" title="abc123">abc123</code></a> (new commits since review)</li>`)
 	j.Status = statusRunning
 	if code, _ := status(h, failed, "abc123"); code != http.StatusNoContent {
 		t.Errorf("running = %d, want 204", code)

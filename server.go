@@ -70,6 +70,24 @@ var funcs = template.FuncMap{
 	"comment":     func(id string) bool { return commentNo(id) > 0 },
 	"runMetrics":  newRunView,
 	"compact":     func(n int) string { return formatTokens(int64(n)) },
+	"reviewed":    reviewedSHA,
+	"commits": func(repo, reviewed, head string) commitsData {
+		return commitsData{Repo: repo, Reviewed: reviewed, Head: head}
+	},
+}
+
+// commitsData is the details header item with the reviewed and the current head commit; OOB on a status poll.
+type commitsData struct {
+	Repo, Reviewed, Head string
+	OOB                  bool
+}
+
+// reviewedSHA is the commit of a done or failed result; empty otherwise.
+func reviewedSHA(st jobStatus) string {
+	if st.Status == statusDone || st.Status == statusFailed {
+		return st.HeadSHA
+	}
+	return ""
 }
 
 // rowData is one dashboard row, rendered by the "row" template for the list and for an htmx Re-run.
@@ -1000,18 +1018,20 @@ type indexData struct {
 	Repositories []string
 	Poll         pollSnapshot
 	Filter       dashFilter
-	Query        string // Filter.query(): empty when no filter is active
+	Query        string // Filter.query(): empty for the default filter
 	Orgs, Repos  []string
 	Authors      []string
 	Rows         []pullRequest        // Poll.PRs that match Filter
 	Hidden       int                  // Poll.PRs hidden by Filter
 	Chips        []filterChip         // Filter.chips()
 	Review       map[string]jobStatus // by prKey; missing for PRs the queue does not know yet
-	PollEvery    int                  // seconds between list refreshes: 10 while loading or a visible row is queued or running, else 60
+	PollEvery    int                  // seconds between list refreshes: 2 while a repository is pending, 10 while loading or a visible row is queued or running, else 60
+	Pending      map[string]bool      // configured repositories not fetched yet and without an error (none while a global error shows)
 	OOB          bool                 // the "poll" template renders the poller as an htmx out-of-band swap
 }
 
-// dashFilter is the dashboard filters of a GET / query; the zero value filters nothing.
+// dashFilter is the dashboard filters of a GET / query; the zero value filters nothing,
+// but parseFilter of an empty query turns Hide skipped on (the default).
 type dashFilter struct {
 	Org, Repo, Author               string
 	Risk, Rec                       []string // sorted, deduplicated, no empty values
@@ -1022,7 +1042,9 @@ type dashFilter struct {
 var recTokens = map[string]string{"human": recHuman, "automated": recAutomated}
 
 // parseFilter reads the filter parameters of an untrusted query: first value for org, repo and author,
-// every non-empty risk and rec value, and only "1" turns a boolean on. Values are not checked; unknown ones match nothing.
+// every non-empty risk and rec value, and only "1" turns a boolean on. Hide skipped is on when its parameter is absent
+// or any value is "1": the form sends a hidden "0" before the checkbox, so unchecked arrives as "0" alone.
+// Values are not checked; unknown ones match nothing.
 func parseFilter(v url.Values) dashFilter {
 	multi := func(vs []string) []string {
 		vs = slices.DeleteFunc(slices.Clone(vs), func(s string) bool { return s == "" })
@@ -1030,10 +1052,10 @@ func parseFilter(v url.Values) dashFilter {
 		return slices.Compact(vs)
 	}
 	return dashFilter{Org: v.Get("org"), Repo: v.Get("repo"), Author: v.Get("author"), Risk: multi(v["risk"]), Rec: multi(v["rec"]),
-		Mine: v.Get("mine") == "1", HideSkipped: v.Get("hideskipped") == "1", HideApproved: v.Get("hideapproved") == "1"}
+		Mine: v.Get("mine") == "1", HideSkipped: !v.Has("hideskipped") || slices.Contains(v["hideskipped"], "1"), HideApproved: v.Get("hideapproved") == "1"}
 }
 
-// query is the filter encoded as a URL query, built only from the parsed fields; empty when no filter is active.
+// query is the filter encoded as a URL query, built only from the parsed fields; empty for the default filter.
 func (f dashFilter) query() string {
 	v := url.Values{"risk": f.Risk, "rec": f.Rec}
 	for k, s := range map[string]string{"org": f.Org, "repo": f.Repo, "author": f.Author} {
@@ -1041,14 +1063,18 @@ func (f dashFilter) query() string {
 			v.Set(k, s)
 		}
 	}
-	for k, on := range map[string]bool{"mine": f.Mine, "hideskipped": f.HideSkipped, "hideapproved": f.HideApproved} {
+	for k, on := range map[string]bool{"mine": f.Mine, "hideapproved": f.HideApproved} {
 		if on {
 			v.Set(k, "1")
 		}
 	}
+	if !f.HideSkipped { // on is the default, so only off is written
+		v.Set("hideskipped", "0")
+	}
 	return v.Encode()
 }
 
+// active reports whether the filter differs from the default.
 func (f dashFilter) active() bool { return f.query() != "" }
 
 // filterChip is one removable active-filter value: a stable id from its parameter and value, its label, and the dashboard URL without it.
@@ -1430,6 +1456,14 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		if !snap.FirstPollDone {
 			d.PollEvery = 10
 		}
+		for _, repo := range d.Repositories {
+			if _, failed := snap.Errors[repo]; snap.Global == "" && !failed && !slices.Contains(snap.Fetched, repo) {
+				if d.Pending == nil {
+					d.Pending = map[string]bool{}
+				}
+				d.Pending[repo], d.PollEvery = true, 2
+			}
+		}
 		// htmx filter change or poll: only the list and the page status, with the canonical URL to push on a filter change;
 		// a history restore needs the whole page
 		if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-History-Restore-Request") == "" {
@@ -1498,7 +1532,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		}
 		renderDetails(w, r, pr)
 	})
-	// GET …/status?results=&head=&view=&busy= is the details page's update banner: new results since the page's results, or a
+	// GET …/status?results=&head=&reviewed=&view=&busy= is the details page's update banner: new results since the page's results, or a
 	// new head since its head; 204 otherwise. A page with no results that is not busy (no open dialog, no focused
 	// textarea) gets a Reload review form that posts itself. It reads only memory and the pending store, never GitHub.
 	mux.HandleFunc("GET /pr/{owner}/{name}/{number}/status", func(w http.ResponseWriter, r *http.Request) {
@@ -1515,6 +1549,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			View, Text string
 			Reload     bool
 			Auto       bool
+			Commits    *commitsData
 		}{PR: pr, View: "list"}
 		if qv.Get("view") == "diff" {
 			b.View = "diff"
@@ -1552,6 +1587,9 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			return
 		}
 		b.Auto = b.Reload && qv.Get("results") == "" && qv.Get("busy") == ""
+		if !b.Reload { // a new head: the header item shows the page's reviewed commit (not st's, which a new job clears) and the new head
+			b.Commits = &commitsData{Repo: pr.Repo, Reviewed: qv.Get("reviewed"), Head: pr.HeadSHA, OOB: true}
+		}
 		writeHTML(w, http.StatusOK, "update", b)
 	})
 	// POST …/reload reconciles the pending review with the current done result and returns to the page.
@@ -2241,7 +2279,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			fail(http.StatusNotFound, "pull request not on the dashboard")
 			return
 		}
-		var f dashFilter
+		f := parseFilter(nil) // the default filter when the field is unparsable
 		if v, err := url.ParseQuery(r.PostFormValue("filter")); err == nil {
 			f = parseFilter(v)
 		}
