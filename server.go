@@ -1532,8 +1532,9 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		}
 		renderDetails(w, r, pr)
 	})
-	// GET …/status?results=&head=&reviewed= is the details page's update banner: new results since the page's results, or a
-	// new head since its head; 204 otherwise. It reads only memory and the pending store, never GitHub.
+	// GET …/status?results=&head=&reviewed=&view=&busy= is the details page's update banner: new results since the page's results, or a
+	// new head since its head; 204 otherwise. A page with no results that is not busy (no open dialog, no focused
+	// textarea) gets a Reload review form that posts itself. It reads only memory and the pending store, never GitHub.
 	mux.HandleFunc("GET /pr/{owner}/{name}/{number}/status", func(w http.ResponseWriter, r *http.Request) {
 		pr, ok := pathPR(r)
 		if !ok {
@@ -1547,6 +1548,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			PR         pullRequest
 			View, Text string
 			Reload     bool
+			Auto       bool
 			Commits    *commitsData
 		}{PR: pr, View: "list"}
 		if qv.Get("view") == "diff" {
@@ -1584,6 +1586,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		b.Auto = b.Reload && qv.Get("results") == "" && qv.Get("busy") == ""
 		if !b.Reload { // a new head: the header item shows the page's reviewed commit (not st's, which a new job clears) and the new head
 			b.Commits = &commitsData{Repo: pr.Repo, Reviewed: qv.Get("reviewed"), Head: pr.HeadSHA, OOB: true}
 		}

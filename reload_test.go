@@ -40,6 +40,15 @@ func TestStatusBanner(t *testing.T) {
 	status := func(h http.Handler, results, head string) (int, string) {
 		return send(h, http.MethodGet, "/pr/a/b/3/status?"+url.Values{"results": {results}, "head": {head}, "view": {"diff"}}.Encode(), nil)
 	}
+	// auto reports whether a page with no results gets the self-posting Reload review form, and checks a busy page never does
+	auto := func(name string) bool {
+		t.Helper()
+		_, body := status(h, "", "abc123")
+		if _, busy := send(h, http.MethodGet, "/pr/a/b/3/status?results=&head=abc123&view=diff&busy=1", nil); strings.Contains(busy, "hx-trigger") || !strings.Contains(busy, "<form") {
+			t.Errorf("%s, busy = %s", name, busy)
+		}
+		return strings.Contains(body, `hx-swap="none" hx-trigger="load, submit" class="page-action"><input type="hidden" name="view" value="diff">`)
+	}
 	old := resultID(q.statuses()["a/b#3"])
 	if code, body := status(h, old, "abc123"); code != http.StatusNoContent || body != "" {
 		t.Errorf("same results = %d %q, want 204", code, body)
@@ -56,21 +65,30 @@ func TestStatusBanner(t *testing.T) {
 	if strings.Contains(body, "pr-commits") {
 		t.Errorf("new results carry the header item: %s", body)
 	}
+	if !auto("new results") {
+		t.Error("new results on a page with no results: no auto reload")
+	}
 	if got := q.pending.get("a/b#3"); !reflect.DeepEqual(got, before) {
 		t.Errorf("status changed the pending review: %+v", got)
 	}
 	setPending(t, q, pendingPR{Result: old, Rows: 2, Drafts: []pendingDraft{{ID: "p1", Edited: true}}})
 	mustContain(t, func() string { _, b := status(h, old, "abc123"); return b }(), "Your 1 edited draft will be kept; 1 untouched suggestion will be replaced.")
 	setPending(t, q, pendingPR{Result: cur})
-	if _, body := status(h, old, "abc123"); !strings.Contains(body, "<span>New review results for commit abc123 were loaded in another tab.</span> <form") || strings.Contains(body, "kept") {
+	if _, body := status(h, old, "abc123"); !strings.Contains(body, "<span>New review results for commit abc123 were loaded in another tab.</span> <form") || strings.Contains(body, "kept") || strings.Contains(body, "hx-trigger") {
 		t.Errorf("another tab = %s", body)
+	}
+	if !auto("another tab") {
+		t.Error("results loaded in another tab on a page with no results: no auto reload")
 	}
 	if code, _ := status(h, cur, "abc123"); code != http.StatusNoContent {
 		t.Errorf("page on the new results = %d, want 204", code)
 	}
 	j.Status, j.FailedStep, j.Reason = statusFailed, "code review", "exit <1>"
-	if _, body := status(h, cur, "abc123"); !strings.Contains(body, "<span>The review of commit abc123 failed at code review: exit &lt;1&gt;.</span> <form") {
+	if _, body := status(h, cur, "abc123"); !strings.Contains(body, "<span>The review of commit abc123 failed at code review: exit &lt;1&gt;.</span> <form") || strings.Contains(body, "hx-trigger") {
 		t.Errorf("failed = %s", body)
+	}
+	if !auto("failed") {
+		t.Error("failed result on a page with no results: no auto reload")
 	}
 	failed := resultID(q.statuses()["a/b#3"])
 	headOnly := `<li id="pr-commits" hx-swap-oob="true">Head <a href="https://github.com/a/b/commit/abc123"><code class="sha" title="abc123">abc123</code></a></li>`
@@ -80,6 +98,9 @@ func TestStatusBanner(t *testing.T) {
 	j.Status = statusOnDemand
 	if _, body := status(h, failed, "0000000"); body != `<div class="alert alert-info"><span>PR updated to abc123; click Review to review it.</span></div>`+headOnly {
 		t.Errorf("new head on demand = %s", body)
+	}
+	if _, body := status(h, "", "0000000"); body != `<div class="alert alert-info"><span>PR updated to abc123; click Review to review it.</span></div>`+headOnly {
+		t.Errorf("new head on demand, page with no results = %s", body)
 	}
 	j.Status, j.SkipRule = statusSkipped, 2
 	if _, body := status(h, failed, "0000000"); body != `<div class="alert alert-info"><span>PR updated to abc123; not reviewed (skipped by rule skip[2]).</span></div>`+headOnly {
@@ -92,6 +113,9 @@ func TestStatusBanner(t *testing.T) {
 	j.Status = statusRunning
 	if code, _ := status(h, failed, "abc123"); code != http.StatusNoContent {
 		t.Errorf("running = %d, want 204", code)
+	}
+	if code, _ := status(h, "", "abc123"); code != http.StatusNoContent {
+		t.Errorf("running, page with no results = %d, want 204", code)
 	}
 	prs := p.snapshot().PRs
 	prs[2].Draft = true
