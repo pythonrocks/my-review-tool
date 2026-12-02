@@ -105,8 +105,8 @@ func TestIndex(t *testing.T) {
 	}
 	for _, want := range []string{
 		"<title>myReview</title>", `id="pr-list"`, "<h2>Watched repositories</h2>",
-		`<li><a id="repo-a/b" href="https://github.com/a/b">a/b</a></li>`,
-		`<li><a id="repo-c/d" href="https://github.com/c/d">c/d</a></li>`,
+		`<li><a id="repo-a/b" href="https://github.com/a/b">a/b</a> <span class="muted">— loading pull requests…</span></li>`,
+		`<li><a id="repo-c/d" href="https://github.com/c/d">c/d</a> <span class="muted">— loading pull requests…</span></li>`,
 		`<link rel="stylesheet" href="/myreview.css">`, `<header class="app-header">`, `<section class="watched">`, `<ul class="repos">`,
 	} {
 		if !strings.Contains(rec.Body.String(), want) {
@@ -229,6 +229,53 @@ func TestIndexGlobalHidesRepoErrors(t *testing.T) {
 	}
 	if strings.Contains(body, "boom") {
 		t.Errorf("stale repository error shown with the global message:\n%s", body)
+	}
+}
+
+// addedRepo is a poller that fetched a/b, then got o/r added in Settings, and the config with both.
+func addedRepo(f *fakeFetch) (config, *poller) {
+	cfg := config{Repositories: []string{"a/b"}, Concurrency: 2}
+	p := newPoller(cfg.Repositories, f.fetch, noLogin)
+	p.poll(context.Background())
+	cfg.Repositories = []string{"a/b", "o/r"}
+	p.setRepos(cfg.Repositories)
+	return cfg, p
+}
+
+func TestIndexAddedRepoLoading(t *testing.T) {
+	f := &fakeFetch{prs: map[string][]pullRequest{"a/b": {{Repo: "a/b", Number: 1}}}}
+	cfg, p := addedRepo(f)
+	mustContain(t, bodyOf(t, cfg, p), `hx-trigger="every 2s`,
+		`<li><a id="repo-o/r" href="https://github.com/o/r">o/r</a> <span class="muted">— loading pull requests…</span></li>`,
+		`<li><a id="repo-a/b" href="https://github.com/a/b">a/b</a></li>`)
+	f.prs["o/r"] = []pullRequest{{Repo: "o/r", Number: 7, Title: "New", URL: "https://github.com/o/r/pull/7"}}
+	p.poll(context.Background())
+	body := bodyOf(t, cfg, p)
+	mustContain(t, body, `id="pr-o/r-7"`, `hx-trigger="every 60s`)
+	if strings.Contains(body, "loading pull requests") {
+		t.Errorf("fetched repository still loading:\n%s", body)
+	}
+}
+
+func TestIndexAddedRepoError(t *testing.T) {
+	f := &fakeFetch{errs: map[string]error{"o/r": errors.New("boom")}}
+	cfg, p := addedRepo(f)
+	p.poll(context.Background())
+	body := bodyOf(t, cfg, p)
+	mustContain(t, body, `<li><a id="repo-o/r" href="https://github.com/o/r">o/r</a> <span class="repo-error">— error: boom</span></li>`)
+	if strings.Contains(body, "loading pull requests") || strings.Contains(body, "every 2s") {
+		t.Errorf("failed repository is pending:\n%s", body)
+	}
+}
+
+func TestIndexAddedRepoGlobalError(t *testing.T) {
+	f := &fakeFetch{}
+	cfg, p := addedRepo(f)
+	f.errs = map[string]error{"a/b": globalError(msgGhNotLoggedIn), "o/r": globalError(msgGhNotLoggedIn)}
+	p.poll(context.Background())
+	body := bodyOf(t, cfg, p)
+	if strings.Contains(body, "loading pull requests") || strings.Contains(body, "every 2s") {
+		t.Errorf("o/r is not fetched but a global error shows, want nothing pending:\n%s", body)
 	}
 }
 

@@ -54,7 +54,7 @@
 {{end}}<section class="watched">
 <h2>Watched repositories</h2>
 {{if .Repositories}}<ul class="repos">
-{{range .Repositories}}<li><a id="repo-{{.}}" href="https://github.com/{{.}}">{{.}}</a>{{with index $.Poll.Errors .}} <span class="repo-error">— error: {{.}}</span>{{end}}</li>
+{{range .Repositories}}<li><a id="repo-{{.}}" href="https://github.com/{{.}}">{{.}}</a>{{if index $.Pending .}} <span class="muted">— loading pull requests…</span>{{else}}{{with index $.Poll.Errors .}} <span class="repo-error">— error: {{.}}</span>{{end}}{{end}}</li>
 {{end}}</ul>{{else}}<p><a href="/settings">Add repositories in Settings</a></p>{{end}}
 </section>
 {{end}}{{define "oob"}}<div id="poll-status" hx-swap-oob="true">{{template "status" .}}</div>

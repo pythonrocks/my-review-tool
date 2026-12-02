@@ -1007,7 +1007,8 @@ type indexData struct {
 	Hidden       int                  // Poll.PRs hidden by Filter
 	Chips        []filterChip         // Filter.chips()
 	Review       map[string]jobStatus // by prKey; missing for PRs the queue does not know yet
-	PollEvery    int                  // seconds between list refreshes: 10 while loading or a visible row is queued or running, else 60
+	PollEvery    int                  // seconds between list refreshes: 2 while a repository is pending, 10 while loading or a visible row is queued or running, else 60
+	Pending      map[string]bool      // configured repositories not fetched yet and without an error (none while a global error shows)
 	OOB          bool                 // the "poll" template renders the poller as an htmx out-of-band swap
 }
 
@@ -1436,6 +1437,14 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		}
 		if !snap.FirstPollDone {
 			d.PollEvery = 10
+		}
+		for _, repo := range d.Repositories {
+			if _, failed := snap.Errors[repo]; snap.Global == "" && !failed && !slices.Contains(snap.Fetched, repo) {
+				if d.Pending == nil {
+					d.Pending = map[string]bool{}
+				}
+				d.Pending[repo], d.PollEvery = true, 2
+			}
 		}
 		// htmx filter change or poll: only the list and the page status, with the canonical URL to push on a filter change;
 		// a history restore needs the whole page

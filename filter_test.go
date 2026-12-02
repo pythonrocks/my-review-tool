@@ -455,10 +455,10 @@ func TestIndexPoller(t *testing.T) {
 	}
 	mustContain(t, req("/?risk=High&org=acme", "HX-Request", "true").Body.String(), `<a id="pr-acme/web-1" href=`, ` id="chip-org-acme" `, ` id="chip-risk-High" `,
 		`<a class="filter-link" id="clear-filters" href="/">`, `<div id="poll-status" hx-swap-oob="true">`, `<a id="repo-acme/web" href=`)
-	// running counts like queued; before the first poll the list is loading
+	// running counts like queued; before the first poll every repository is pending
 	q.jobs[prKey(pullRequest{Repo: "acme/web", Number: 1})].Status = statusRunning
 	mustContain(t, req("/?org=acme", "HX-Request", "true").Body.String(), poller("org=acme", 10))
-	mustContain(t, get(t, cfg, "myreview.json", "/?org=x").Body.String(), "Loading pull requests…", poller("org=x", 10))
+	mustContain(t, get(t, cfg, "myreview.json", "/?org=x").Body.String(), "Loading pull requests…", poller("org=x", 2))
 }
 
 // Fragments carry the page status out of band, so errors refresh with the rows; the full page has no meta refresh outside noscript.
