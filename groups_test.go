@@ -7,11 +7,18 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files in testdata")
+
+// ageRE matches the PR age in a details page header; it is computed from the current time, so golden ignores it.
+var ageRE = regexp.MustCompile(`Age <strong>[0-9]+[mhd]</strong>`)
+
+// withoutAge is page with the PR age replaced by a placeholder.
+func withoutAge(page string) string { return ageRE.ReplaceAllString(page, "Age <strong>AGE</strong>") }
 
 // golden compares got with testdata/name, or rewrites it with -update.
 func golden(t *testing.T, name, got string) {
@@ -29,7 +36,7 @@ func golden(t *testing.T, name, got string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != string(want) {
+	if withoutAge(got) != withoutAge(string(want)) {
 		t.Errorf("%s differs from the golden file:\n%s", name, got)
 	}
 }
@@ -44,6 +51,26 @@ func TestDetailsWithoutGroupsGolden(t *testing.T) {
 			t.Fatalf("GET %s = %d", path, code)
 		}
 		golden(t, name, body)
+	}
+}
+
+// TestGoldenIgnoresOnlyAge: the details goldens match a page rendered on any day, and nothing but the age is ignored.
+func TestGoldenIgnoresOnlyAge(t *testing.T) {
+	want, err := os.ReadFile(filepath.Join("testdata", "details-list.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(want)
+	if n := len(ageRE.FindAllString(page, -1)); n != 1 {
+		t.Fatalf("%d ages in the golden, want 1", n)
+	}
+	for _, age := range []string{"0m", "5h", "127d"} { // 127d: 100 days after the golden was written
+		if later := ageRE.ReplaceAllString(page, "Age <strong>"+age+"</strong>"); withoutAge(later) != withoutAge(page) {
+			t.Errorf("age %s reaches the comparison", age)
+		}
+	}
+	if other := strings.Replace(page, "Draft <strong>", "Draft <strong>x", 1); other == page || withoutAge(other) == withoutAge(page) {
+		t.Error("a change outside the age is ignored")
 	}
 }
 
