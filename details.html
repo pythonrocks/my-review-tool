@@ -113,6 +113,7 @@
 </section>
 {{end}}{{else if eq .Review.Status "failed"}}{{template "run-metrics" .Review.Metrics}}{{end}}<div id="dialog-slot"></div>
 </div>
+{{template "chat" .Chat}}
 </body>
 </html>
 {{define "run-metrics"}}{{with runMetrics .}}<div class="run-metrics">
@@ -129,7 +130,7 @@
 </div>
 {{end}}{{end}}
 {{define "point-body"}}<div class="point-body">
-<div class="point-tools">{{with .Group}}<span class="muted">{{join .Steps ", "}}</span>{{else}}{{with .Finding.Step}}<span class="muted">{{recLabel .}}</span>{{end}}{{end}}<span class="tip"><button type="button" class="tip-btn" aria-label="Issue description" aria-describedby="tip-i-{{.ID}}">ⓘ</button><span role="tooltip" tabindex="0" id="tip-i-{{.ID}}">{{.Text}}</span></span>{{if not .Draft.PostedURL}}<span class="tip"><button type="button" class="tip-btn" data-restore="ta-{{.ID}}" aria-label="Restore the AI reviewer's comment" aria-describedby="tip-r-{{.ID}}">↺</button><span role="tooltip" tabindex="0" id="tip-r-{{.ID}}">{{.Comment}}</span></span>{{end}}</div>
+<div class="point-tools">{{with .Group}}<span class="muted">{{join .Steps ", "}}</span>{{else}}{{with .Finding.Step}}<span class="muted">{{recLabel .}}</span>{{end}}{{end}}<span class="tip"><button type="button" class="tip-btn" aria-label="Issue description" aria-describedby="tip-i-{{.ID}}">ⓘ</button><span role="tooltip" tabindex="0" id="tip-i-{{.ID}}">{{.Text}}</span></span>{{if not .Draft.PostedURL}}<span class="tip"><button type="button" class="tip-btn" data-restore="ta-{{.ID}}" aria-label="Restore the AI reviewer's comment" aria-describedby="tip-r-{{.ID}}">↺</button><span role="tooltip" tabindex="0" id="tip-r-{{.ID}}">{{.Comment}}</span></span>{{end}}<span class="tip"><button type="button" class="tip-btn" hx-get="/pr/{{.Report.Repo}}/{{.Report.Number}}/chat?item={{.ID}}" hx-target="#chat-panel" hx-swap="outerHTML" aria-label="Ask the AI reviewer about this item" aria-describedby="tip-c-{{.ID}}">💬</button><span role="tooltip" id="tip-c-{{.ID}}">Ask the AI reviewer about this item</span></span></div>
 {{with .Group}}{{with .Locations}}<p class="muted">Also at: {{range $i, $l := .}}{{if $i}}, {{end}}{{$l.File}}{{if $l.Line}}:{{$l.Line}}{{end}}{{end}}</p>
 {{end}}{{end}}{{with .Merged}}<details class="merged"><summary>Merged from {{len .}} items</summary><ul>
 {{range .}}<li><span class="muted">{{recLabel (or .Finding.Step "risk assessment")}}</span> {{with .Finding.Severity}}<span class="badge sev-{{lower .}}">{{.}}</span>{{else}}<span class="badge plain kind-point">Point</span>{{end}} <span class="loc">{{.File}}{{if .Line}}:{{.Line}}{{end}}</span> <strong>{{.Title}}</strong><p>{{.Text}}</p></li>
@@ -331,4 +332,19 @@ under it; the first line of a range carries the label. */}}
 {{define "expanded"}}{{range .}}<div class="dl"><span class="dl-num">{{.Old}}</span><span class="dl-num">{{.New}}</span><span class="dl-mark"></span><span class="dl-sign"></span><span class="dl-code">{{.Text}}</span></div>
 {{end}}{{end}}
 {{define "expand-error"}}<div class="dl-gap">Could not expand: {{.}}</div>
+{{end}}{{/* chat: the AI reviewer chat panel; answers are plain text (pre-wrap), never HTML or Markdown. */}}{{define "chat"}}<aside id="chat-panel" class="chat-panel" aria-labelledby="chat-title"{{if not .Open}} hidden{{end}}>
+<div class="chat-head"><h2 id="chat-title">Ask the AI reviewer</h2><button type="button" class="link-btn" data-chat-close aria-label="Close the chat">✕</button></div>
+{{if .Item.ID}}<p class="chat-item"><strong>{{.Item.Title}}</strong>{{if .Item.File}} <span class="muted">{{.Item.File}}{{if .Item.Line}}:{{.Item.Line}}{{end}}</span>{{end}}</p>
+{{end}}<ol class="chat-turns">
+{{range .Turns}}<li>{{if .NewChat}}<p class="alert alert-info"><span>New review results: a new chat was started</span></p>{{end}}<p class="chat-about muted">{{.Item.Title}}{{if .Item.File}} · {{.Item.File}}{{if .Item.Line}}:{{.Item.Line}}{{end}}{{end}}</p>
+<p class="chat-q">{{.Question}}</p>
+{{if .Pending}}<p class="muted">Thinking…</p>{{else if .Error}}<p class="alert alert-error"><span>{{.Error}}</span></p>{{else}}<p class="chat-a">{{.Answer}}</p>
+<p class="chat-metrics muted">{{chatMetrics .}}</p>{{end}}</li>
+{{end}}</ol>
+{{with .Error}}<p class="alert alert-error" role="alert"><span>{{.}}</span></p>
+{{end}}<form class="chat-form" hx-post="/pr/{{.Repo}}/{{.Number}}/chat" hx-target="#chat-panel" hx-swap="outerHTML" hx-disabled-elt="find textarea, find button" hx-indicator="find .chat-wait"><input type="hidden" name="item" value="{{.Item.ID}}">
+<textarea name="question" rows="3" aria-label="Your question about the selected item">{{.Question}}</textarea>
+<div class="chat-actions"><span class="chat-wait muted">Thinking…</span><button>Ask</button></div>
+</form>
+</aside>
 {{end}}

@@ -169,6 +169,22 @@ The third tab, `Conversations` (`?view=conversations`), shows every conversation
 - **Conversation** lists the PR's general comments oldest first: its issue comments and the non-empty bodies of submitted reviews (with an `Approved`, `Changes requested`, `Commented` or `Dismissed` badge). Each shows the author, age, text and `On GitHub`. Comments beyond the first 100 comments and 100 reviews are counted in `N more on GitHub`, linked to the PR. With none it shows `No general comments.`
 - **Reply to the conversation.** Under the general comments, `Reply` (`Edit reply` once there is one) opens a box labelled `Reply to the conversation` with `Add reply to review`. It saves one reply per PR in the pending review, shown as `Your reply` with `Pending`; empty text deletes it. Nothing is posted then: the reply becomes part of the body of the review you submit next (after the summary), so it appears in GitHub's Conversation and in this section after Submit. It counts in `Submit review (N)` and is listed in the dialog as `Conversation`. If the summary and the reply together exceed GitHub's body limit, or you cannot comment on the PR, GitHub refuses the whole review: the dialog shows the error (502) and nothing is posted.
 
+### Ask the AI reviewer
+
+When the review is done, every AI row (finding, point or merged group) in the list and diff views has a 💬 button next to ⓘ and ↺: **Ask the AI reviewer about this item**. Your own comments and resolved items have none.
+
+- **Panel.** The button opens the `Ask the AI reviewer` panel at the side of the page; the rest of the page stays usable. It shows the selected item (title and `file:line`), the conversation so far and a box for your question. Click another item's 💬 to ask about that one: the conversation stays. ✕ hides the panel without ending the chat.
+- **Asking.** Type a question (at most 8 KiB) and click **Ask**. The box and the button are disabled until the answer comes, which can take a while: the agent reads the checkout of the reviewed commit to check its answer. Each turn shows the item it was about, your question and the answer, or the error, or `Thinking…` while it runs. Answers are plain text, never Markdown or HTML. One question runs at a time (`Wait for the current answer`).
+- **Agent and cost.** The chat uses the agent and model of the review's code review step. Under each answer is its own line in the [AI metrics](#ai-metrics) format, for example `claude · opus · 14s · $0.04`; Codex shows tokens and `no price`, and an answer with no usage report `cost unknown`. Every question sends the whole conversation to the model again, so each new question in a long chat costs more than the one before. Answers are counted in `ai_chat_answers` in `metrics.db` (see [Chat](architecture.md#chat)), not in the review cost queries below.
+- **One chat per PR.** There is one chat in the app, about one PR. Reloading the page or switching between the list and diff views shows it again. It ends, and its conversation and temporary files are deleted, when you:
+  - submit **Approve** or **Request changes** for that PR (also when the post timed out and may have gone through; not on **Comment**, and not when the submit failed);
+  - go back to the dashboard;
+  - open another PR's details page;
+  - click **Re-run review** for that PR, or the PR is closed or merged;
+  - quit myReview.
+
+  A question still running then gets `The chat ended`. When the review results change (a new review finished), the next question starts a new chat, noted `New review results: a new chat was started`.
+
 ### Line comments
 
 In the diff view you can comment on any new-side line (context or added) of the reviewed commit, with or without a point on it. A line comment is a draft with the id `c<n>` (n is one more than the highest `c` number in the PR's pending file), the validated file and line, the reviewed commit and an empty source text. It is created in the review (`Draft`), at most one per line and commit, at most 200 per PR. Edit it like any draft (autosave, `Remove from review` / `Add to review`); empty its text to delete it.

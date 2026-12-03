@@ -129,6 +129,13 @@ func main() {
 	q.record = mdb.record
 	q.recordReview = mdb.recordReview
 	ch := newConfigHolder(cfg, configPath)
+	q.chat = newChatManager(ch.get, func(ctx context.Context, repo string) (effectivePolicy, error) {
+		p, err := ghPolicy(ctx, repo)
+		if err != nil {
+			return effectivePolicy{}, err
+		}
+		return resolvePolicy(p, ch.get()), nil
+	}, mdb.recordChat)
 	ch.onApply = func(c config) {
 		p.setRepos(c.Repositories)
 		q.setWorkflow(newWorkflow(c, ghPolicy, runAgent))
@@ -143,6 +150,7 @@ func main() {
 		cancel()
 		fmt.Println("myReview stopping")
 		q.shutdown(2 * agentWaitDelay) // agents run in their own process groups; shutdown kills them
+		q.chat.endAll()                // kills a running chat agent and removes its temp dir and transcript
 		mdb.close(2 * time.Second)
 	}
 	win = openWindow(app, startURL)

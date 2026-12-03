@@ -1,6 +1,6 @@
 // Details page keys: j/k next/previous point, c comment on the current point. Previous / Next links open their
 // target, and "Files with points only" hides the other files of the diff. A point's restore icon puts the AI
-// reviewer's comment back into its editor.
+// reviewer's comment back into its editor. The chat icon opens the chat panel; its close button hides it.
 (function () {
   var current = null; // the point (list row or diff block) last moved to or clicked
   var focusAfterLoad = null; // the id of a textarea to focus once its point body has loaded
@@ -71,6 +71,14 @@
     slot.replaceChildren(p);
   });
 
+  // the chat panel shows its own 404 (an item not in the review results); the page config swaps no 404
+  document.addEventListener("htmx:beforeSwap", function (e) {
+    if (e.detail.xhr.status === 404 && e.detail.target && e.detail.target.id === "chat-panel") {
+      e.detail.shouldSwap = true;
+      e.detail.isError = false;
+    }
+  });
+
   document.addEventListener("htmx:load", function (e) {
     // a swap replaced current (a comment form by its comment, a comment by "deleted"): follow it
     if (current && !current.isConnected && e.target.classList && e.target.classList.contains("inline")) current = e.target;
@@ -93,6 +101,9 @@
       ta.value = restore.parentNode.querySelector("[role='tooltip']").textContent;
       ta.dispatchEvent(new Event("input", { bubbles: true }));
     }
+    // closing the chat only hides it; the session and its transcript stay
+    var close = e.target.closest("[data-chat-close]");
+    if (close) close.closest(".chat-panel").hidden = true;
     var p = e.target.closest("li.point, .inline");
     if (p) current = p;
     var nav = e.target.closest("a.point-nav");
