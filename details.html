@@ -204,8 +204,18 @@
 {{else}}<p class="muted">No general comments.</p>
 {{end}}{{with .Conversations.More}}<div class="comment"><a href="{{$.PR.URL}}">{{.}} more on GitHub</a></div>
 {{end}}</div></div>
+{{template "conversation-reply" .Conversations.Reply}}
 </section>
-{{end}}{{define "thread-saved"}}{{template "thread" .Thread}}{{template "submit-count" .Details}}{{template "pending-error" .}}{{end}}
+{{end}}{{/* conversation-reply: your pending reply to the PR's conversation, sent in the review body on Submit. */}}{{define "conversation-reply"}}<div class="thread" id="conversation-reply">
+{{with .Reply}}<div class="thread-box"><div class="comment"><div class="comment-meta"><strong>Your reply</strong><span class="state state-draft">Pending</span></div><div class="comment-body">{{.}}</div></div></div>
+{{end}}{{with .Error}}<p class="alert alert-error" role="alert"><span>{{.}}</span></p>
+{{end}}<div class="editor-actions"><details class="reply"{{if .Error}} open{{end}}><summary class="btn btn-sm btn-quiet">{{if .Reply}}Edit reply{{else}}Reply{{end}}</summary>
+<form class="editor" hx-post="/pr/{{.Repo}}/{{.Number}}/conversation/reply" hx-target="closest .thread" hx-swap="outerHTML">
+<textarea name="text" rows="4" aria-label="Reply to the conversation">
+{{.Text}}</textarea>
+<div class="editor-actions"><button class="btn-sm">Add reply to review</button></div>
+</form></details></div>
+</div>{{end}}{{define "conversation-reply-saved"}}{{template "conversation-reply" .Reply}}{{template "submit-count" .Details}}{{template "pending-error" .}}{{end}}{{define "thread-saved"}}{{template "thread" .Thread}}{{template "submit-count" .Details}}{{template "pending-error" .}}{{end}}
 {{define "check"}}<input type="checkbox" class="point-check" id="chk-{{.ID}}" aria-label="Mark point {{.No}} as checked"{{if .Checked}} checked{{end}} hx-post="/pr/{{.Report.Repo}}/{{.Report.Number}}/points/{{.ID}}/checked" hx-vals='{"checked": "{{if .Checked}}0{{else}}1{{end}}"}' hx-swap="outerHTML">{{end}}
 {{define "progress"}}<span class="progress" id="progress" hx-swap-oob="true">{{.CheckedN}} of {{len .Items}} checked</span>{{end}}
 {{define "submit-count"}}<button id="submit-count" hx-swap-oob="true">Submit review ({{.InReview}})</button>{{end}}

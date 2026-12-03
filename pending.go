@@ -55,11 +55,21 @@ type pendingPR struct {
 	Checked []pendingCheck `json:"checked"`
 	Drafts  []pendingDraft `json:"drafts"`
 	Replies []pendingReply `json:"replies"` // replies to GitHub threads; reconcile leaves them alone
-	Result  string         `json:"result"`  // the resultID the review was last reconciled with
-	Rows    int            `json:"rows"`    // that result's number of "What to check" rows
+	// GeneralReply is your reply to the PR's conversation, sent as part of the submitted review's body; "" for none.
+	GeneralReply string `json:"general_reply,omitempty"`
+	Result       string `json:"result"` // the resultID the review was last reconciled with
+	Rows         int    `json:"rows"`   // that result's number of "What to check" rows
 	// OpenedAt is when the details page was first opened after the result OpenedResult in this review cycle; a submit clears both.
 	OpenedAt     time.Time `json:"opened_at"`
 	OpenedResult string    `json:"opened_result"` // resultID of the result shown when the clock started; "" for none
+}
+
+// replyCount is the number of pending replies: the thread replies plus the general reply.
+func (p pendingPR) replyCount() int {
+	if p.GeneralReply != "" {
+		return len(p.Replies) + 1
+	}
+	return len(p.Replies)
 }
 
 // draftState is the state badge of a draft.
