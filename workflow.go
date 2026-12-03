@@ -329,6 +329,7 @@ type reviewQueue struct {
 	now          func() time.Time   // the clock; tests replace it
 	record       func(runRecord)    // called once per finished or dropped run, outside mu; nil records nothing
 	recordReview func(reviewRecord) // called once per posted (or maybe posted) review; nil records nothing
+	chat         *chatManager       // the AI reviewer chat; nil in tests that do not chat
 
 	mu      sync.Mutex
 	jobs    map[string]*job // by prKey
@@ -410,7 +411,8 @@ func (q *reviewQueue) sync(prs []pullRequest) {
 	q.dispatch()
 }
 
-// prune deletes saved results, pending reviews and earlier items snapshots of closed PRs in every repo of repos that s fetched successfully.
+// prune deletes saved results, pending reviews and earlier items snapshots of closed PRs in every repo of repos that s fetched successfully,
+// and ends the chat of such a PR.
 // It does nothing when s has a global gh error.
 func (q *reviewQueue) prune(repos []string, s pollSnapshot) {
 	if s.Global != "" {
@@ -420,15 +422,21 @@ func (q *reviewQueue) prune(repos []string, s pollSnapshot) {
 	for _, pr := range s.PRs {
 		open[prKey(pr)] = true
 	}
+	var pruned []string
 	q.mu.Lock()
-	defer q.mu.Unlock()
 	for _, repo := range repos {
 		if _, failed := s.Errors[repo]; !failed {
 			q.store.prune(repo, open) // prune matches only repo's files, so other repos' keys in open are harmless
 			q.pending.prune(repo, open)
 			q.store.earlierStore().prune(repo, open)
+			pruned = append(pruned, repo)
 		}
 	}
+	q.mu.Unlock()
+	// outside q.mu: ending the chat waits for its agent to be killed
+	q.chat.endIf(func(key string) bool {
+		return !open[key] && slices.ContainsFunc(pruned, func(repo string) bool { return strings.HasPrefix(key, repo+"#") })
+	})
 }
 
 // rerun queues a fresh run of the PR, cancelling a running one; it does nothing for a queued or skipped PR.

@@ -69,6 +69,7 @@ var funcs = template.FuncMap{
 	"base":        path.Base,
 	"comment":     func(id string) bool { return commentNo(id) > 0 },
 	"runMetrics":  newRunView,
+	"chatMetrics": chatMetrics,
 	"compact":     func(n int) string { return formatTokens(int64(n)) },
 	"reviewed":    reviewedSHA,
 	"commits": func(repo, reviewed, head string) commitsData {
@@ -641,6 +642,7 @@ type detailsData struct {
 	ThreadsError  string   // the GitHub discussions could not be loaded
 	ThreadsHead   string   // set when there are discussions but they are of another commit than the reviewed one
 	Results       string   // resultID of Review, sent back by every htmx request (stale-page guard)
+	Chat          chatView // the chat panel
 }
 
 // eventNames are the review events POST …/review accepts, as the success line names them.
@@ -1494,10 +1496,12 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		if d.Approved, err = approved(ctx, pr.Repo, pr.Number, login, pr.HeadSHA); err != nil {
 			d.ApprovedError = err.Error()
 		}
+		d.Chat = newChatView(pr, q.chat.transcript(prKey(pr)))
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		detailsTmpl.Execute(w, d)
 	}
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		q.chat.endAll()
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Vary", "HX-Request")
 		snap := p.snapshot()
@@ -1587,6 +1591,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			http.NotFound(w, r)
 			return
 		}
+		q.chat.endIf(func(key string) bool { return key != prKey(pr) }) // another PR's chat
 		if err := reconcileReview(r.Context(), pr); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -2006,6 +2011,9 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			fail(http.StatusBadGateway, err.Error())
 			return
 		}
+		if event != "COMMENT" { // posted, or maybe posted: the review is decided
+			q.chat.end(key)
+		}
 		if q.recordReview != nil {
 			rr := newReviewRecord(pr, commit, event, st, known, pend, items, drafts, sentReplies)
 			rr.SubmittedAt, rr.Uncertain = time.Now().UTC(), timedOut
@@ -2372,6 +2380,79 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		tv.Error = msg
 		writeHTML(w, code, "thread", tv)
 	})
+	writeChat := func(w http.ResponseWriter, code int, v chatView) {
+		v.Open = true
+		writeHTML(w, code, "chat", v)
+	}
+	// GET …/chat?item= is the chat panel with the transcript of the PR's chat and item (default: the last asked) selected.
+	mux.HandleFunc("GET /pr/{owner}/{name}/{number}/chat", func(w http.ResponseWriter, r *http.Request) {
+		pr, ok := pathPR(r)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if stale(r, pr) {
+			writeStale(w, "")
+			return
+		}
+		st := q.statuses()[prKey(pr)]
+		v := newChatView(pr, q.chat.transcript(prKey(pr)))
+		if id := r.URL.Query().Get("item"); id != "" {
+			items := chatItems(st)
+			i := slices.IndexFunc(items, func(it reconciliationItem) bool { return it.ID == id })
+			switch {
+			case st.Status != statusDone:
+				v.Error = errChatNotDone.Error()
+				writeChat(w, http.StatusConflict, v)
+				return
+			case i < 0:
+				v.Error = errChatUnknownItem.Error()
+				writeChat(w, http.StatusNotFound, v)
+				return
+			}
+			v.Item = items[i]
+		}
+		writeChat(w, http.StatusOK, v)
+	})
+	// POST …/chat asks question about item and waits for the answer (or its error), answering with the panel.
+	mux.HandleFunc("POST /pr/{owner}/{name}/{number}/chat", func(w http.ResponseWriter, r *http.Request) {
+		pr, ok := pathPR(r)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if stale(r, pr) {
+			writeStale(w, "")
+			return
+		}
+		key, item, question := prKey(pr), r.PostFormValue("item"), r.PostFormValue("question")
+		// a refused question keeps the panel as it was, the question in the textarea and the error under it
+		refuse := func(code int, msg string) {
+			v, items := newChatView(pr, q.chat.transcript(key)), chatItems(q.statuses()[key])
+			if i := slices.IndexFunc(items, func(it reconciliationItem) bool { return it.ID == item }); i >= 0 {
+				v.Item = items[i]
+			}
+			v.Question, v.Error = question, msg
+			writeChat(w, code, v)
+		}
+		switch {
+		case strings.TrimSpace(question) == "":
+			refuse(http.StatusBadRequest, "Enter a question")
+			return
+		case len(question) > maxChatQuestion:
+			refuse(http.StatusBadRequest, "The question is over 8 KiB")
+			return
+		}
+		turns, err := q.chat.ask(pr, q.statuses()[key], item, question)
+		switch {
+		case errors.Is(err, errChatUnknownItem):
+			refuse(http.StatusNotFound, err.Error())
+		case err != nil: // busy or no done result
+			refuse(http.StatusConflict, err.Error())
+		default:
+			writeChat(w, http.StatusOK, newChatView(pr, turns))
+		}
+	})
 	mux.HandleFunc("POST /rerun", func(w http.ResponseWriter, r *http.Request) {
 		// the dashboard's htmx Re-run swaps its own row; errors come back as a row too, swapped by dashboard.js
 		inPlace := r.Header.Get("HX-Request") == "true" && r.PostFormValue("from") != "details"
@@ -2400,6 +2481,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			fail(http.StatusNotFound, "pull request not on the dashboard")
 			return
 		}
+		q.chat.end(key)
 		f := parseFilter(nil) // the default filter when the field is unparsable
 		if v, err := url.ParseQuery(r.PostFormValue("filter")); err == nil {
 			f = parseFilter(v)

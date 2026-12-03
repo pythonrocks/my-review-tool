@@ -94,6 +94,9 @@ func chatItems(st jobStatus) []reconciliationItem {
 
 // transcript returns a copy of the turns of key's chat, or nil when the chat is about another PR or there is none.
 func (m *chatManager) transcript(key string) []chatTurn {
+	if m == nil {
+		return nil
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.s == nil || m.s.key != key {
@@ -268,27 +271,25 @@ func chatFirstInput(prompt string, pr pullRequest, st jobStatus, ws workspace, i
 }
 
 // end ends key's chat, if it is the current one.
-func (m *chatManager) end(key string) {
+func (m *chatManager) end(key string) { m.endIf(func(k string) bool { return k == key }) }
+
+// endAll ends the chat, whichever PR it is about.
+func (m *chatManager) endAll() { m.endIf(func(string) bool { return true }) }
+
+// endIf ends the chat if f returns true for its PR key. A nil manager has no chat.
+func (m *chatManager) endIf(f func(key string) bool) {
+	if m == nil {
+		return
+	}
 	m.mu.Lock()
 	s := m.s
-	if s == nil || s.key != key {
+	if s == nil || !f(s.key) {
 		m.mu.Unlock()
 		return
 	}
 	m.s = nil
 	m.mu.Unlock()
 	s.stop()
-}
-
-// endAll ends the chat, whichever PR it is about.
-func (m *chatManager) endAll() {
-	m.mu.Lock()
-	s := m.s
-	m.s = nil
-	m.mu.Unlock()
-	if s != nil {
-		s.stop()
-	}
 }
 
 // stop kills a running agent and waits for its question to end, then removes the temp dir and the CLI transcript.
@@ -310,4 +311,48 @@ func newUUID() string {
 	rand.Read(b[:])
 	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
+const maxChatQuestion = 8 << 10 // bytes
+
+// chatView is the chat panel of a details page.
+type chatView struct {
+	Repo     string
+	Number   int
+	Item     reconciliationItem // the selected item; the last turn's when none was picked
+	Turns    []chatTurn
+	Question string // a refused question, kept in the textarea
+	Error    string // why the question was refused
+	Open     bool   // shown; closed it is hidden but keeps its transcript
+}
+
+func newChatView(pr pullRequest, turns []chatTurn) chatView {
+	v := chatView{Repo: pr.Repo, Number: pr.Number, Turns: turns, Open: len(turns) > 0}
+	if len(turns) > 0 {
+		v.Item = turns[len(turns)-1].Item
+	}
+	return v
+}
+
+// chatMetrics is an answer's line in the AI metrics line format: agent · model · time · cost, or tokens and
+// "no price" (codex), or "cost unknown" without a usage report.
+func chatMetrics(t chatTurn) string {
+	parts := []string{t.Agent}
+	model := t.Model
+	if model == "" && t.Usage != nil && len(t.Usage.Models) > 0 { // the agent's default model
+		model = t.Usage.Models[0].Model
+	}
+	if model != "" {
+		parts = append(parts, model)
+	}
+	parts = append(parts, formatMs(t.WallMs))
+	switch u := t.Usage; {
+	case u == nil:
+		parts = append(parts, "cost unknown")
+	case u.CostUSD != nil:
+		parts = append(parts, formatCost(*u.CostUSD))
+	default:
+		parts = append(parts, formatTokens(u.InputTokens+u.OutputTokens+u.CacheReadTokens+u.CacheWriteTokens)+" tokens", "no price")
+	}
+	return strings.Join(parts, " · ")
 }

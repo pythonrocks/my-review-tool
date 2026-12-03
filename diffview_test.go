@@ -357,8 +357,8 @@ func TestDiffReviewMark(t *testing.T) {
 	mustContain(t, diff, `title="Point 2: a9">2<span class="review-mark" `+mark("f5", "Comment in review")+`</a>`,
 		`<a href="#d-f1"><span class="point-no">5</span> <span class="point-title">whole file</span><span class="review-mark" `+mark("f1", "Comment in review"))
 	mustContain(t, diff, `id="state-p2" hx-swap-oob="true">Edited<`, `id="state-f4" hx-swap-oob="true">Suggestion<`)
-	if strings.Count(diff, "💬") != 8 {
-		t.Errorf("%d marks in the diff, want 8", strings.Count(diff, "💬"))
+	if n := strings.Count(diff, "💬</span>"); n != 8 { // the chat icons are 💬</button>
+		t.Errorf("%d marks in the diff, want 8", n)
 	}
 
 	// line comments get no mark
