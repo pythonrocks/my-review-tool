@@ -563,6 +563,25 @@ func compareFindings(a, b taggedFinding) int {
 	return cmp.Or(cmp.Compare(severityRank[a.Severity], severityRank[b.Severity]), strings.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line))
 }
 
+// resolvedRow is a row of "Resolved since earlier reviews": an earlier item and the comment you posted on it, if any.
+type resolvedRow struct {
+	earlierItem
+	PostedURL string
+}
+
+// resolvedRows are the resolved items of st with the URLs of the posted drafts in p that match them at their commit.
+func resolvedRows(st jobStatus, p pendingPR) []resolvedRow {
+	var out []resolvedRow
+	for _, e := range st.Resolved {
+		r := resolvedRow{earlierItem: e}
+		if i := p.draftAt(checkItem{ID: e.ID, File: e.File, Line: e.Line, Text: e.Text}, e.Commit); i >= 0 {
+			r.PostedURL = p.Drafts[i].PostedURL
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
 type detailsData struct {
 	PR          pullRequest
 	Login       string    // active gh login from the poll; empty until known
@@ -570,7 +589,8 @@ type detailsData struct {
 	QuietPeriod time.Duration
 	View        string // "list" or "diff"
 	Items       []checkItem
-	Comments    []checkItem // your line comments of the reviewed commit: not counted as points
+	Comments    []checkItem   // your line comments of the reviewed commit: not counted as points
+	Resolved    []resolvedRow // read-only, not counted as points
 	Counts      string
 	Reasons     []string
 	LongSummary bool   // the summary gets a Show more toggle
@@ -1375,7 +1395,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		reasons := approveReasons(pr, st, known)
 		confirm := confirmReasons(pr, st, known)
 		login := p.snapshot().Login
-		d := detailsData{PR: pr, Login: login, Review: st, QuietPeriod: q.quietPeriod, View: "list", Items: items, Comments: comments, Rev: pend.Rev, OwnPR: ownPR(pr),
+		d := detailsData{PR: pr, Login: login, Review: st, QuietPeriod: q.quietPeriod, View: "list", Items: items, Comments: comments, Resolved: resolvedRows(st, pend), Rev: pend.Rev, OwnPR: ownPR(pr),
 			Back: "/", Submitted: submittedLine(r.URL.Query()), ConfirmLines: confirm, ApproveExpect: approveHash(confirm), Results: resultID(st)}
 		lastQueryMu.Lock()
 		if lastQuery != "" {

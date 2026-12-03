@@ -99,6 +99,16 @@
 {{end}}</div></details></li>
 {{end}}{{end}}</ul>
 </section>
+{{end}}{{with .Resolved}}<section class="panel flush resolved-items">
+<h2 class="group-label">Resolved since earlier reviews ({{len .}})</h2>
+<ul class="points">
+{{range .}}<li class="point resolved-item"><details><summary class="point-toggle"><span class="point-no"></span><span class="point-kind"><span class="state state-posted">✓ Resolved</span>{{with .Severity}}<span class="badge sev-{{lower .}}">{{.}}</span>{{else}}<span class="badge plain kind-point">Point</span>{{end}}</span><s class="point-title" title="{{.Title}}">{{.Title}}</s><span class="point-loc" title="{{.File}}{{if .Line}}:{{.Line}}{{end}}"><span>{{.File}}</span>{{if .Line}}<span>:{{.Line}}</span>{{end}}</span><span class="point-meta muted">last found on {{short .Commit}}</span><span class="chev"></span></summary>
+<div class="point-body">
+<p>{{.Text}}</p>
+{{with .PostedURL}}<div class="point-links"><a href="{{.}}">Posted comment</a></div>
+{{end}}</div></details></li>
+{{end}}</ul>
+</section>
 {{end}}{{else if eq .Review.Status "failed"}}{{template "run-metrics" .Review.Metrics}}{{end}}<div id="dialog-slot"></div>
 </div>
 </body>

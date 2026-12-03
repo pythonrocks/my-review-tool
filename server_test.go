@@ -1422,3 +1422,39 @@ func TestDetailsCommits(t *testing.T) {
 	_, other := details(t, cfg, withHead(`"<>&1234567890`), q, "/pr/a/b/3")
 	mustContain(t, other, `Head <a href="https://github.com/a/b/commit/%22%3c%3e&amp;1234567890"><code class="sha" title="&#34;&lt;&gt;&amp;1234567890">&#34;&lt;&gt;&amp;123</code></a>`)
 }
+
+func TestDetailsResolved(t *testing.T) {
+	cfg, p, q, j := doneSetup(t)
+	_, none := details(t, cfg, p, q, "/pr/a/b/3")
+	if strings.Contains(none, "Resolved since earlier reviews") {
+		t.Errorf("section without resolved items:\n%s", none)
+	}
+	j.Resolved = []earlierItem{
+		{ID: "f1", Commit: "0123456789", Step: "code review", Severity: "High", File: "old.go", Line: 4, Title: "Old bug", Text: "old <bug>"},
+		{ID: "p0", Commit: "fedcba9876", Step: "risk assessment", File: "x.go", Title: "Old point", Text: "why"},
+	}
+	key := prKey(pullRequest{Repo: "a/b", Number: 3})
+	if _, err := q.pending.update(key, func(pp *pendingPR) error {
+		pp.Drafts = append(pp.Drafts,
+			pendingDraft{ID: "f1", File: "old.go", Line: 4, Commit: "0123456789", SourceText: "old <bug>", Text: "c", PostedURL: "https://github.com/a/b/pull/3#r1"},
+			pendingDraft{ID: "p0", File: "x.go", Commit: "other", SourceText: "why", PostedURL: "https://github.com/a/b/pull/3#r2"}) // another commit: no link
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, body := details(t, cfg, p, q, "/pr/a/b/3")
+	mustContain(t, body, `<h2 class="group-label">Resolved since earlier reviews (2)</h2>`,
+		`<li class="point resolved-item"><details><summary class="point-toggle"><span class="point-no"></span><span class="point-kind"><span class="state state-posted">✓ Resolved</span><span class="badge sev-high">High</span></span><s class="point-title" title="Old bug">Old bug</s><span class="point-loc" title="old.go:4"><span>old.go</span><span>:4</span></span><span class="point-meta muted">last found on 0123456</span><span class="chev"></span></summary>`,
+		"<p>old &lt;bug&gt;</p>\n<div class=\"point-links\"><a href=\"https://github.com/a/b/pull/3#r1\">Posted comment</a></div>",
+		`<span class="badge plain kind-point">Point</span></span><s class="point-title" title="Old point">Old point</s>`,
+		"<p>why</p>\n</div></details></li>",
+		`What to check <span class="pill pill-quiet">8</span>`, `0 of 8 checked`, "Submit review (0)")
+	_, section, _ := strings.Cut(body, "Resolved since earlier reviews")
+	if section, _, _ = strings.Cut(section, "</section>"); strings.Count(section, "href=") != 1 || strings.Contains(section, "checkbox") || strings.Contains(section, "textarea") {
+		t.Errorf("resolved rows are not read-only with one posted-comment link:\n%s", section)
+	}
+	_, diff, _ := do(newHandler(newConfigHolder(cfg, "myreview.json"), p, q, nil, notApproved, emptyFiles, offlineContent, noThreads, noResolve), localReq(http.MethodGet, "/pr/a/b/3?view=diff", ""))
+	if strings.Contains(diff, "Resolved since") || strings.Contains(diff, "Old bug") {
+		t.Errorf("diff view has resolved items:\n%s", diff)
+	}
+}
