@@ -605,6 +605,11 @@ func (r diffRow) ResolvedComments() int {
 	return n
 }
 
+// Focused reports whether the row has the ?thread= thread: its resolved details render open.
+func (r diffRow) Focused() bool {
+	return slices.ContainsFunc(r.Threads, func(t threadView) bool { return t.Focus })
+}
+
 // Vals is the hx-vals JSON of the row's thread slots: a resolve inside them re-renders the row's threads.
 func (r diffRow) Vals() string {
 	ids := make([]string, len(r.Threads))

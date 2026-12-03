@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -411,10 +412,27 @@ func approvedAt(tsv, login, sha string) bool {
 }
 
 // threadList is a pull request's review threads and the head commit their lines refer to.
+// Comments are the PR's general comments, oldest first: issue comments and the non-empty bodies of submitted
+// reviews; More counts those not fetched.
 type threadList struct {
-	Head    string
-	Threads []reviewThread
+	Head     string
+	Threads  []reviewThread
+	Comments []prComment
+	More     int
 }
+
+// prComment is a general comment of a pull request; Body is raw, untrusted markdown. State is the review's state
+// (APPROVED, CHANGES_REQUESTED, COMMENTED or DISMISSED) for a review body, empty for an issue comment.
+type prComment struct {
+	Author, Body, URL, State string
+	Created                  time.Time
+}
+
+// reviewStateNames are the badges of review bodies by state.
+var reviewStateNames = map[string]string{"APPROVED": "Approved", "CHANGES_REQUESTED": "Changes requested", "COMMENTED": "Commented", "DISMISSED": "Dismissed"}
+
+// StateName is the badge of a review body, empty for an issue comment.
+func (c prComment) StateName() string { return cmp.Or(reviewStateNames[c.State], c.State) }
 
 // reviewThread is a GitHub review thread; Line is 0 for outdated and file threads, More counts comments not fetched.
 type reviewThread struct {
@@ -432,7 +450,11 @@ type threadComment struct {
 }
 
 // shortcut: only the first 100 comments of a thread are fetched (More counts the rest); page comments too if threads get longer.
+// shortcut: only the first 100 PR comments and 100 reviews are fetched (More counts the rest); page them if PRs get longer.
+// comments and reviews ask for no pageInfo, so gh --paginate follows reviewThreads only; they repeat on every page.
 const threadsQuery = `query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid ` +
+	`comments(first:100){totalCount nodes{author{login} body createdAt url}} ` +
+	`reviews(first:100,states:[APPROVED,CHANGES_REQUESTED,COMMENTED,DISMISSED]){totalCount nodes{author{login} body state submittedAt url}} ` +
 	`reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated path line diffSide subjectType viewerCanReply viewerCanResolve viewerCanUnresolve ` +
 	`comments(first:100){totalCount nodes{author{login} body createdAt url}}}}}}}`
 
@@ -460,12 +482,31 @@ var ghThreads = threadsWith(runGh)
 func parseThreads(data []byte) (threadList, error) {
 	var tl threadList
 	dec := json.NewDecoder(bytes.NewReader(data))
-	for {
+	ghost := func(login string) string { return cmp.Or(login, "ghost") } // "": a deleted user
+	for page1 := true; ; page1 = false {
 		var page struct {
 			Data struct {
 				Repository struct {
 					PullRequest struct {
-						HeadRefOid    string
+						HeadRefOid string
+						Comments   struct {
+							TotalCount int
+							Nodes      []struct {
+								Author    struct{ Login string }
+								Body      string
+								CreatedAt time.Time
+								URL       string
+							}
+						}
+						Reviews struct {
+							TotalCount int
+							Nodes      []struct {
+								Author      struct{ Login string }
+								Body, State string
+								SubmittedAt time.Time
+								URL         string
+							}
+						}
 						ReviewThreads struct {
 							Nodes []struct {
 								ID                                                   string
@@ -490,22 +531,30 @@ func parseThreads(data []byte) (threadList, error) {
 			}
 		}
 		if err := dec.Decode(&page); err == io.EOF {
+			slices.SortStableFunc(tl.Comments, func(a, b prComment) int { return a.Created.Compare(b.Created) })
 			return tl, nil
 		} else if err != nil {
 			return threadList{}, fmt.Errorf("parse gh output: %w", err)
 		}
 		pr := page.Data.Repository.PullRequest
 		tl.Head = pr.HeadRefOid
+		if page1 {
+			tl.More = pr.Comments.TotalCount - len(pr.Comments.Nodes) + pr.Reviews.TotalCount - len(pr.Reviews.Nodes)
+			for _, c := range pr.Comments.Nodes {
+				tl.Comments = append(tl.Comments, prComment{Author: ghost(c.Author.Login), Body: c.Body, URL: c.URL, Created: c.CreatedAt})
+			}
+			for _, r := range pr.Reviews.Nodes {
+				if strings.TrimSpace(r.Body) != "" {
+					tl.Comments = append(tl.Comments, prComment{Author: ghost(r.Author.Login), Body: r.Body, URL: r.URL, State: r.State, Created: r.SubmittedAt})
+				}
+			}
+		}
 		for _, n := range pr.ReviewThreads.Nodes {
 			t := reviewThread{ID: n.ID, Path: n.Path, Side: n.DiffSide, Line: n.Line, Resolved: n.IsResolved, Outdated: n.IsOutdated,
 				CanReply: n.ViewerCanReply, CanResolve: n.ViewerCanResolve, CanUnresolve: n.ViewerCanUnresolve,
 				More: n.Comments.TotalCount - len(n.Comments.Nodes)}
 			for _, c := range n.Comments.Nodes {
-				author := c.Author.Login
-				if author == "" {
-					author = "ghost" // deleted user
-				}
-				t.Comments = append(t.Comments, threadComment{Author: author, Body: c.Body, URL: c.URL, Created: c.CreatedAt})
+				t.Comments = append(t.Comments, threadComment{Author: ghost(c.Author.Login), Body: c.Body, URL: c.URL, Created: c.CreatedAt})
 			}
 			tl.Threads = append(tl.Threads, t)
 		}

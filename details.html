@@ -74,8 +74,10 @@
 {{end}}<nav class="view-tabs">
 <a href="?view=list"{{if eq .View "list"}} aria-current="page"{{end}}>What to check <span class="pill pill-quiet">{{len .Items}}</span></a>
 <a href="?view=diff"{{if eq .View "diff"}} aria-current="page"{{end}}>Diff</a>
+<a href="?view=conversations"{{if eq .View "conversations"}} aria-current="page"{{end}}>Conversations{{with .TabOpen}} <span class="pill pill-quiet">{{.}}</span>{{end}}</a>
 </nav>
 {{if eq .View "diff"}}{{template "diff" .}}
+{{else if eq .View "conversations"}}{{template "conversations" .}}
 {{else if eq .Review.Status "done"}}<section class="context clamped">
 <h2>Context</h2>
 {{with .Review.Summary}}<pre class="text">{{.}}</pre>
@@ -168,11 +170,11 @@
 {{define "point-summary"}}<summary class="point-toggle"><span class="point-no">{{.No}}</span><span class="point-kind">{{with .Finding.Severity}}<span class="badge sev-{{lower .}}">{{.}}</span>{{range $.Finding.Tags}}<span class="badge plain tag">{{.}}</span>{{end}}{{else}}<span class="badge plain kind-point">Point</span>{{end}}</span><span class="point-title" title="{{.Title}}">{{.Title}}</span><span class="point-loc" title="{{.File}}{{if .Line}}:{{.Line}}{{end}}"><span>{{.File}}</span>{{if .Line}}<span>:{{.Line}}</span>{{end}}</span><span class="point-meta">{{template "thread-mark" .}}{{template "review-mark" .}}{{template "state" .}}</span><span class="chev"></span></summary>{{end}}
 {{define "thread-mark"}}{{with .OpenComments}}<span class="thread-mark" title="Open conversation on this line">{{.}}</span>{{end}}{{end}}
 {{define "threads"}}{{range .}}{{template "thread-entry" .}}{{end}}{{end}}
-{{define "thread-entry"}}{{if .T.Resolved}}<details class="resolved-thread"><summary>Resolved conversation</summary>
+{{define "thread-entry"}}{{if .T.Resolved}}<details class="resolved-thread"{{if .Focus}} open{{end}}><summary>Resolved conversation</summary>
 {{template "thread" .}}</details>
 {{else}}{{template "thread" .}}
 {{end}}{{end}}
-{{define "thread"}}<div class="thread">
+{{define "thread"}}<div class="thread" id="th-{{.T.ID}}">
 <div class="thread-box">
 {{range .T.Comments}}<div class="comment"><div class="comment-meta"><strong>{{.Author}}</strong><span>{{age .Created}}</span></div><div class="comment-body">{{.Body}}</div></div>
 {{end}}{{with .T.More}}<div class="comment"><a href="{{$.URL}}">{{.}} more on GitHub</a></div>
@@ -191,7 +193,19 @@
 {{end}}{{if and (not .T.CanReply) .Reply.Text}}<button class="btn-sm btn-quiet" type="button" hx-post="/pr/{{.Repo}}/{{.Number}}/threads/{{pathEscape .T.ID}}/replies" hx-vals='{"text": ""}' hx-target="closest .thread" hx-swap="outerHTML">Discard reply</button>
 {{end}}</div>
 </div>{{end}}
-{{define "thread-saved"}}{{template "thread" .Thread}}{{template "submit-count" .Details}}{{template "pending-error" .}}{{end}}
+{{/* The Conversations tab: every GitHub thread (unresolved first) with its place, then the PR's general comments. */}}{{define "conversations"}}<section class="panel conversations">
+<h2>Review threads</h2>
+{{range .Conversations.Threads}}<div class="inline"><div class="inline-head"><span class="point-title">{{.T.Path}}{{if .T.Line}}:{{.T.Line}}{{end}}</span>{{if .T.Outdated}}<span class="badge plain">Outdated</span>{{end}}{{if .T.Resolved}}<span class="badge plain">Resolved</span>{{end}}{{with .URL}}<a href="{{.}}">On GitHub</a>{{end}}{{if $.Conversations.Placed}}<a href="?view=diff&thread={{.T.ID}}#th-{{.T.ID}}">Open in diff →</a>{{end}}</div>
+<div class="inline-body">{{template "thread-entry" .}}</div></div>
+{{else}}<p class="muted">No review threads.</p>
+{{end}}<h2>Conversation</h2>
+<div class="thread"><div class="thread-box">
+{{range .Conversations.Comments}}<div class="comment"><div class="comment-meta"><strong>{{.Author}}</strong><span>{{age .Created}}</span>{{with .StateName}}<span class="badge plain">{{.}}</span>{{end}}<a href="{{.URL}}">On GitHub</a></div><div class="comment-body">{{.Body}}</div></div>
+{{else}}<p class="muted">No general comments.</p>
+{{end}}{{with .Conversations.More}}<div class="comment"><a href="{{$.PR.URL}}">{{.}} more on GitHub</a></div>
+{{end}}</div></div>
+</section>
+{{end}}{{define "thread-saved"}}{{template "thread" .Thread}}{{template "submit-count" .Details}}{{template "pending-error" .}}{{end}}
 {{define "check"}}<input type="checkbox" class="point-check" id="chk-{{.ID}}" aria-label="Mark point {{.No}} as checked"{{if .Checked}} checked{{end}} hx-post="/pr/{{.Report.Repo}}/{{.Report.Number}}/points/{{.ID}}/checked" hx-vals='{"checked": "{{if .Checked}}0{{else}}1{{end}}"}' hx-swap="outerHTML">{{end}}
 {{define "progress"}}<span class="progress" id="progress" hx-swap-oob="true">{{.CheckedN}} of {{len .Items}} checked</span>{{end}}
 {{define "submit-count"}}<button id="submit-count" hx-swap-oob="true">Submit review ({{.InReview}})</button>{{end}}
@@ -289,7 +303,7 @@ it is the ?point= one (only that one has Excerpt set on the diff page). */}}
 {{end}}
 {{/* A diff row's thread slots: the resolved ones behind the line's icon, right after the line (a comment form goes
 after it, so the icon stays on its line), and the open ones after the points; both re-render on resolve. */}}
-{{define "row-resolved"}}{{if .ResolvedComments}}<details class="resolved-conv" id="rc-{{.Key}}" hx-vals="{{.Vals}}"{{if .Swap}} hx-swap-oob="true"{{end}}><summary aria-label="Resolved conversation ({{.ResolvedComments}} comments)" title="Resolved conversation"><span class="resolved-btn" aria-hidden="true">✓</span></summary>
+{{define "row-resolved"}}{{if .ResolvedComments}}<details class="resolved-conv" id="rc-{{.Key}}"{{if .Focused}} open{{end}} hx-vals="{{.Vals}}"{{if .Swap}} hx-swap-oob="true"{{end}}><summary aria-label="Resolved conversation ({{.ResolvedComments}} comments)" title="Resolved conversation"><span class="resolved-btn" aria-hidden="true">✓</span></summary>
 {{range .Threads}}{{if .T.Resolved}}<div class="inline"><div class="inline-head"><span class="thread-mark">Resolved conversation</span></div><div class="inline-body">{{template "thread" .}}</div></div>
 {{end}}{{end}}</details>
 {{else}}<div id="rc-{{.Key}}" hidden{{if .Swap}} hx-swap-oob="true"{{end}}></div>

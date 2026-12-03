@@ -166,6 +166,9 @@ func TestReload(t *testing.T) {
 	if got := q.pending.get("a/b#3").Rev; got != rev+1 {
 		t.Errorf("rev = %d, want %d", got, rev+1)
 	}
+	if code, _, loc := do(h, localReq(http.MethodPost, "/pr/a/b/3/reload", "view=conversations")); code != http.StatusSeeOther || loc != "/pr/a/b/3?view=conversations" {
+		t.Errorf("conversations view = %d %q", code, loc)
+	}
 	if code, _, loc := do(h, localReq(http.MethodPost, "/pr/a/b/3/reload", "view=bogus")); code != http.StatusSeeOther || loc != "/pr/a/b/3?view=list" {
 		t.Errorf("invalid view = %d %q", code, loc)
 	}

@@ -227,6 +227,7 @@ type threadView struct {
 	Reply  pendingReply // Thread empty: none
 	Text   string       // the reply editor's text: the reply's, or a refused POST's
 	Error  string
+	Focus  bool // the ?thread= one of the diff view: its resolved details render open
 }
 
 func newThreadView(repo string, number int, t reviewThread, p pendingPR) threadView {
@@ -269,6 +270,23 @@ func withThreads(items, list []checkItem, threads []reviewThread, repo string, n
 			}
 		}
 	}
+}
+
+// pageView is the details page view named by v: "list" (the default), "diff" or "conversations".
+func pageView(v string) string {
+	if v == "diff" || v == "conversations" {
+		return v
+	}
+	return "list"
+}
+
+// conversationsView is the Conversations tab: every GitHub thread, unresolved first, and the PR's general comments
+// (More: not fetched); Placed when threads are placed on the diff (Open in diff links).
+type conversationsView struct {
+	Threads  []threadView
+	Comments []prComment
+	More     int
+	Placed   bool
 }
 
 // threadsPlaced reports whether threads go on the rows and lines of st: their lines are of the reviewed commit.
@@ -583,24 +601,26 @@ func resolvedRows(st jobStatus, p pendingPR) []resolvedRow {
 }
 
 type detailsData struct {
-	PR          pullRequest
-	Login       string    // active gh login from the poll; empty until known
-	Review      jobStatus // zero when the queue does not know the PR yet
-	QuietPeriod time.Duration
-	View        string // "list" or "diff"
-	Items       []checkItem
-	Comments    []checkItem   // your line comments of the reviewed commit: not counted as points
-	Resolved    []resolvedRow // read-only, not counted as points
-	Counts      string
-	Reasons     []string
-	LongSummary bool   // the summary gets a Show more toggle
-	Compact     bool   // the one-line decision bar: done, Low risk, nothing to confirm
-	CheckedN    int    // Items with a checked mark
-	InReview    int    // Items whose draft is in the pending review
-	Rev         int    // the pending review's rev, for the compact Approve form
-	OwnPR       bool   // the poll login is the author: no Approve or Request changes
-	Submitted   string // the success line after a submitted review
-	Back        string // the back link: the dashboard with its last-used filters
+	PR            pullRequest
+	Login         string    // active gh login from the poll; empty until known
+	Review        jobStatus // zero when the queue does not know the PR yet
+	QuietPeriod   time.Duration
+	View          string // "list", "diff" or "conversations"
+	TabOpen       int    // the unresolved GitHub threads, for the Conversations tab's pill
+	Conversations conversationsView
+	Items         []checkItem
+	Comments      []checkItem   // your line comments of the reviewed commit: not counted as points
+	Resolved      []resolvedRow // read-only, not counted as points
+	Counts        string
+	Reasons       []string
+	LongSummary   bool   // the summary gets a Show more toggle
+	Compact       bool   // the one-line decision bar: done, Low risk, nothing to confirm
+	CheckedN      int    // Items with a checked mark
+	InReview      int    // Items whose draft is in the pending review
+	Rev           int    // the pending review's rev, for the compact Approve form
+	OwnPR         bool   // the poll login is the author: no Approve or Request changes
+	Submitted     string // the success line after a submitted review
+	Back          string // the back link: the dashboard with its last-used filters
 	// Approve: the lines an approval must confirm, their hash for the forms,
 	// and whether GitHub says you approved the current head (or why it could not tell).
 	ConfirmLines  []string
@@ -1409,9 +1429,23 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		} else if !placed && len(tl.Threads) > 0 {
 			d.ThreadsHead = tl.Head
 		}
-		if r.URL.Query().Get("view") == "diff" {
-			d.View = "diff"
-			point := r.URL.Query().Get("point")
+		for _, t := range tl.Threads {
+			if !t.Resolved {
+				d.TabOpen++
+			}
+		}
+		d.View = pageView(r.URL.Query().Get("view"))
+		if d.View == "conversations" {
+			d.Conversations = conversationsView{Comments: tl.Comments, More: tl.More, Placed: placed}
+			for _, resolved := range []bool{false, true} {
+				for _, t := range tl.Threads {
+					if t.Resolved == resolved {
+						d.Conversations.Threads = append(d.Conversations.Threads, newThreadView(pr.Repo, pr.Number, t, pend))
+					}
+				}
+			}
+		} else if d.View == "diff" {
+			point, thread := r.URL.Query().Get("point"), r.URL.Query().Get("thread")
 			for i := range items {
 				items[i].Anchor = "d-"
 				items[i].Excerpt = items[i].ID == point // the focused block renders open
@@ -1420,6 +1454,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			if placed {
 				for _, t := range tl.Threads {
 					tv = append(tv, newThreadView(pr.Repo, pr.Number, t, pend))
+					tv[len(tv)-1].Focus = t.ID == thread
 				}
 			}
 			d.Diff = diffPage(r.Context(), pr, st, known, items, comments, tv)
@@ -1571,10 +1606,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			Reload     bool
 			Auto       bool
 			Commits    *commitsData
-		}{PR: pr, View: "list"}
-		if qv.Get("view") == "diff" {
-			b.View = "diff"
-		}
+		}{PR: pr, View: pageView(qv.Get("view"))}
 		switch {
 		case id != qv.Get("results") && st.Status == statusDone && pend.Result == id:
 			b.Text, b.Reload = fmt.Sprintf("New review results for commit %s were loaded in another tab.", shortSHA(st.HeadSHA)), true
@@ -1625,10 +1657,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		view := "list"
-		if r.PostFormValue("view") == "diff" {
-			view = "diff"
-		}
+		view := pageView(r.PostFormValue("view"))
 		seeOther(w, r, fmt.Sprintf("/pr/%s/%d?view=%s", pr.Repo, pr.Number, view)) // built from the validated PR
 	})
 	// pendingItem resolves the row of a /pr/{owner}/{name}/{number}/…/{id} path: a dashboard PR with a done result

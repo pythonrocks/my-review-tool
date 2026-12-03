@@ -391,7 +391,7 @@ func TestDiffViewThreads(t *testing.T) {
 		t.Fatalf("diff = %d", code)
 	}
 	mustContain(t, body,
-		`<div class="inline"><div class="inline-head"><span class="thread-mark">Conversation</span></div><div class="inline-body"><div class="thread">`,
+		`<div class="inline"><div class="inline-head"><span class="thread-mark">Conversation</span></div><div class="inline-body"><div class="thread" id="th-R9">`,
 		`&lt;script&gt;alert(2)&lt;/script&gt;`, `see &lt;a hx-get=&#34;/x&#34;&gt;here&lt;/a&gt;`,
 		`hx-post="/pr/a/b/3/threads/R9/resolve"`,
 		// the comment form goes after the line's resolved slot, which sits right after the line: the icon stays on its line
@@ -452,5 +452,130 @@ func TestDiffResolveMovesThread(t *testing.T) {
 	mustContain(t, body, `<div id="rc-0-4" hidden hx-swap-oob="true"></div>`, `id="rt-0-4"`, `hx-post="/pr/a/b/3/threads/R7/resolve" hx-vals='{"resolved": "1"}'`)
 	if strings.Contains(body, "resolved-conv") {
 		t.Errorf("icon left after its last thread was unresolved:\n%s", body)
+	}
+}
+
+// Two pages of gh --paginate output: threads concatenate; comments and reviews repeat on every page and are taken once.
+func TestParseThreadsConversation(t *testing.T) {
+	general := `"comments":{"totalCount":3,"nodes":[` +
+		`{"author":{"login":"ann"},"body":"second","createdAt":"2026-01-02T00:00:00Z","url":"u/c2"},` +
+		`{"author":null,"body":"fourth","createdAt":"2026-01-04T00:00:00Z","url":"u/c4"}]},` +
+		`"reviews":{"totalCount":4,"nodes":[` +
+		`{"author":{"login":"bob"},"body":"third","state":"CHANGES_REQUESTED","submittedAt":"2026-01-03T00:00:00Z","url":"u/r3"},` +
+		`{"author":{"login":"bob"},"body":"  \n ","state":"APPROVED","submittedAt":"2026-01-01T12:00:00Z","url":"u/r-empty"},` +
+		`{"author":{"login":"cy"},"body":"first","state":"APPROVED","submittedAt":"2026-01-01T00:00:00Z","url":"u/r1"}]},`
+	page := func(id string) string {
+		return `{"data":{"repository":{"pullRequest":{"headRefOid":"h1",` + general +
+			`"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"` + id + `","path":"a.go","comments":{"totalCount":0,"nodes":[]}}]}}}}}`
+	}
+	tl, err := parseThreads([]byte(page("T1") + "\n" + page("T2")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tl.Threads) != 2 || tl.Threads[0].ID != "T1" || tl.Threads[1].ID != "T2" {
+		t.Errorf("threads = %+v", tl.Threads)
+	}
+	var got []string
+	for _, c := range tl.Comments {
+		got = append(got, c.Body+" "+c.Author+" "+c.StateName()+" "+c.URL)
+	}
+	want := []string{"first cy Approved u/r1", "second ann  u/c2", "third bob Changes requested u/r3", "fourth ghost  u/c4"}
+	if !reflect.DeepEqual(got, want) || tl.More != 2 {
+		t.Errorf("comments = %q, more %d; want %q, more 2", got, tl.More, want)
+	}
+}
+
+// convThreads is abThreads plus an outdated thread, and general comments; untrusted text has <script> everywhere.
+func convThreads(head string) threadList {
+	tl := abThreads(head)
+	tl.Threads = append(tl.Threads, reviewThread{ID: "T4", Path: "<script>p</script>.go", Side: "RIGHT", Outdated: true, CanReply: true,
+		Comments: []threadComment{{Author: "<script>l</script>", Body: "old one", URL: "https://github.com/a/b/pull/3#discussion_r4"}, {Author: "ann", Body: "old two"}}})
+	tl.Comments = []prComment{
+		{Author: "ann", Body: "<script>c</script> general", URL: "https://github.com/a/b/pull/3#issuecomment-1", Created: time.Now().Add(-3 * time.Hour)},
+		{Author: "<script>r</script>", Body: "<script>b</script> looks good", State: "APPROVED", URL: "https://github.com/a/b/pull/3#pullrequestreview-2", Created: time.Now().Add(-time.Hour)},
+	}
+	tl.More = 5
+	return tl
+}
+
+func TestConversationsTab(t *testing.T) {
+	h, q, ft, fs := threadsSetup(t)
+	ft.set(func(f *fakeThreads) { f.lists["a/b#3"] = convThreads("abc123") })
+	code, body := send(h, http.MethodGet, "/pr/a/b/3?view=conversations", nil)
+	if code != http.StatusOK {
+		t.Fatalf("tab = %d", code)
+	}
+	mustContain(t, body, `<a href="?view=conversations" aria-current="page">Conversations <span class="pill pill-quiet">3</span></a>`,
+		`<h2>Review threads</h2>`, `<span class="point-title">a.go:9</span><a href="https://github.com/a/b/pull/3#discussion_r1">On GitHub</a><a href="?view=diff&thread=T1#th-T1">Open in diff →</a>`,
+		`<span class="point-title">b.go:21</span>`, // no row or line
+		`<span class="point-title">&lt;script&gt;p&lt;/script&gt;.go</span><span class="badge plain">Outdated</span>`,
+		`<span class="point-title">b.go:3</span><span class="badge plain">Resolved</span>`,
+		"<details class=\"resolved-thread\"><summary>Resolved conversation</summary>\n<div class=\"thread\" id=\"th-T2\">",
+		`<div class="comment-body">&lt;script&gt;alert(1)&lt;/script&gt;</div>`, `<strong>&lt;script&gt;l&lt;/script&gt;</strong>`,
+		`<h2>Conversation</h2>`, `<div class="comment-body">&lt;script&gt;c&lt;/script&gt; general</div>`,
+		`<strong>&lt;script&gt;r&lt;/script&gt;</strong>`, `<span class="badge plain">Approved</span><a href="https://github.com/a/b/pull/3#pullrequestreview-2">On GitHub</a></div><div class="comment-body">&lt;script&gt;b&lt;/script&gt; looks good</div>`,
+		`5 more on GitHub</a>`, `hx-post="/pr/a/b/3/threads/T1/replies"`, `hx-post="/pr/a/b/3/threads/T1/resolve" hx-vals='{"resolved": "1"}'`)
+	if strings.Contains(body, "<script>") || strings.Contains(body, `hx-get="/x"`) || strings.Contains(body, "Could not load") {
+		t.Error("untrusted text unescaped, or an error")
+	}
+	// order: unresolved in GitHub's order (T1, T3, T4), then resolved T2; replies in order; general oldest first
+	idx := func(s string) int { return strings.Index(body, s) }
+	if !(idx(`id="th-T1"`) < idx(`id="th-T3"`) && idx(`id="th-T3"`) < idx(`id="th-T4"`) && idx(`id="th-T4"`) < idx(`id="th-T2"`)) ||
+		idx("old one") > idx("old two") || idx("general") > idx("looks good") {
+		t.Error("wrong order")
+	}
+	// the pill shows on the other views too
+	mustContain(t, pageOf(t, h), `>Conversations <span class="pill pill-quiet">3</span></a>`)
+
+	// reply from the tab's markup: Pending, then Submit posts it; resolve from the tab
+	if code, body := send(h, http.MethodPost, "/pr/a/b/3/threads/T3/replies", url.Values{"text": {"from the tab"}}); code != http.StatusOK || !strings.Contains(body, `<div class="thread" id="th-T3">`) {
+		t.Fatalf("reply = %d:\n%s", code, body)
+	}
+	_, body = send(h, http.MethodGet, "/pr/a/b/3?view=conversations", nil)
+	mustContain(t, body, `<strong>Your reply</strong><span class="state state-draft">Pending</span></div><div class="comment-body">from the tab</div>`, "Submit review (1)")
+	if code, msg, _ := postReview(h, reviewForm(q, "COMMENT")); code != http.StatusOK || fs.count() != 1 || !reflect.DeepEqual(fs.calls[0].Replies, []threadReply{{"T3", "from the tab"}}) {
+		t.Fatalf("submit = %d %q, %+v", code, msg, fs.calls)
+	}
+	if code, body := send(h, http.MethodPost, "/pr/a/b/3/threads/T1/resolve", url.Values{"resolved": {"1"}}); code != http.StatusOK || !strings.Contains(body, ">Unresolve</button>") {
+		t.Errorf("resolve = %d:\n%s", code, body)
+	}
+
+	// threads of another commit: all listed with their place, none with Open in diff
+	ft.set(func(f *fakeThreads) { f.lists["a/b#3"] = convThreads("newer99") })
+	_, body = send(h, http.MethodGet, "/pr/a/b/3?view=conversations", nil)
+	mustContain(t, body, `<span class="point-title">a.go:9</span>`, `id="th-T4"`)
+	if strings.Contains(body, "Open in diff") {
+		t.Error("Open in diff without placed threads")
+	}
+
+	// no general comments, no threads; a PR with no result
+	ft.set(func(f *fakeThreads) { f.lists["a/b#3"] = threadList{Head: "abc123"} })
+	_, body = send(h, http.MethodGet, "/pr/a/b/3?view=conversations", nil)
+	mustContain(t, body, `<p class="muted">No general comments.</p>`, `>Conversations</a>`)
+	if code, body := send(h, http.MethodGet, "/pr/a/b/4?view=conversations", nil); code != http.StatusOK || !strings.Contains(body, `id="th-OTHER"`) {
+		t.Errorf("tab without a result = %d:\n%s", code, body)
+	}
+
+	// a failing fetch: the alert, no pill, the page works
+	ft.set(func(f *fakeThreads) { f.err = errors.New("boom") })
+	code, body = send(h, http.MethodGet, "/pr/a/b/3?view=conversations", nil)
+	if code != http.StatusOK {
+		t.Fatalf("tab with a failed fetch = %d", code)
+	}
+	mustContain(t, body, `Could not load GitHub discussions: boom`, `>Conversations</a>`, `id="submit-count"`)
+}
+
+// ?view=diff&thread= opens the resolved details that holds the thread; an unknown id is ignored.
+func TestDiffThreadAnchor(t *testing.T) {
+	cfg, p, q, _ := doneSetup(t)
+	f := &fakeGH{list: diffFiles()}
+	ft := &fakeThreads{lists: map[string]threadList{"a/b#3": diffThreads(sha)}}
+	h := fresh(q, newHandler(newConfigHolder(cfg, "myreview.json"), p, q, nil, notApproved, f.filesFn, f.contentFn, ft.threads, ft.resolve))
+	open := `<details class="resolved-conv" id="rc-0-4" open hx-vals=`
+	_, body := send(h, http.MethodGet, "/pr/a/b/3?view=diff&thread=R7", nil)
+	mustContain(t, body, open, `<div class="thread" id="th-R7">`)
+	_, body = send(h, http.MethodGet, "/pr/a/b/3?view=diff&thread=nope", nil)
+	if strings.Contains(body, " open hx-vals=") || !strings.Contains(body, `id="rc-0-4" hx-vals=`) {
+		t.Error("unknown thread opened a details")
 	}
 }
