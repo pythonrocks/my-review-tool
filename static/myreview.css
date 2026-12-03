@@ -407,6 +407,9 @@ details.post .alert { margin: 0; }
 /* the checkbox sits over the row's left padding, outside <summary>, so clicking it does not toggle the row */
 .point { position: relative; }
 .point-check { position: absolute; top: 12px; left: 20px; }
+/* resolved earlier items: read-only rows below "What to check" */
+.resolved-items > h2 { margin: 0; }
+.resolved-item .point-title { color: var(--muted); }
 .point:has(> .point-check) .point-toggle { padding-left: 48px; }
 .point-body { display: grid; gap: var(--s4); padding: 2px var(--s6) 20px 52px; }
 .merged ul { margin: var(--s3) 0 0; padding-left: var(--s6); display: grid; gap: var(--s3); font-size: 13px; }
