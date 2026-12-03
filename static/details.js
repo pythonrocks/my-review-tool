@@ -108,6 +108,9 @@
       a.style.display = hide ? "none" : "";
       if (file) file.style.display = hide ? "none" : "";
     });
+    document.querySelectorAll(".file-list details.tree-dir").forEach(function (d) {
+      d.hidden = only.checked && !d.querySelector("a .pill");
+    });
   }
   if (only) {
     only.addEventListener("change", filter);

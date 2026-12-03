@@ -88,7 +88,8 @@ func TestDiffView(t *testing.T) {
 	mustContain(t, body,
 		// file list with point counts (b.go has 3 items, all outside the diff)
 		`<a href="#file-0" title="a.go"><span class="fname">a.go</span><span class="pill pill-quiet">1</span></a>`,
-		`<a href="#file-1" title="dir/a b#?%.go"><span class="fname">a b#?%.go</span><span class="pill pill-quiet">2</span></a>`,
+		`<details class="tree-dir" open><summary title="dir">dir/</summary>
+<a href="#file-1" title="old/x.go → dir/a b#?%.go"><span class="fname">a b#?%.go</span><span class="pill pill-quiet">2</span></a>`,
 		`<a href="#file-2" title="b.go"><span class="fname">b.go</span><span class="pill pill-quiet">3</span></a>`,
 		`<a href="#file-3" title="img.png"><span class="fname">img.png</span></a>`,
 		`<label class="confirm"><input type="checkbox" id="files-with-points"> Files with points only</label>`,
@@ -690,5 +691,71 @@ func TestResponseIsOneWrite(t *testing.T) {
 		if strings.Contains(path, "diff") {
 			mustContain(t, w.Body.String(), "three.go", "new300")
 		}
+	}
+}
+
+// TestFileTree: folders first, then files, by name at each level; single-folder chains merged; input order does
+// not matter; every file node points at its input file.
+func TestFileTree(t *testing.T) {
+	// show renders the tree as "name[children]" rows, folders with a trailing slash and files with their index.
+	var show func([]treeNode) string
+	show = func(ns []treeNode) string {
+		var rows []string
+		for _, n := range ns {
+			if n.File != nil {
+				rows = append(rows, fmt.Sprintf("%s#%d", n.Name, n.File.Index))
+			} else {
+				rows = append(rows, n.Name+"/("+n.Path+")["+show(n.Children)+"]")
+			}
+		}
+		return strings.Join(rows, " ")
+	}
+	for _, c := range []struct {
+		paths []string
+		want  string
+	}{
+		{nil, ""},
+		{[]string{"b.go", "a.go"}, "a.go#1 b.go#0"},
+		{[]string{"a/b/c.go", "a/b/d.go", "a/e.go", "f.go"}, "a/(a)[b/(a/b)[c.go#0 d.go#1] e.go#2] f.go#3"},
+		{[]string{"f.go", "a/e.go", "a/b/d.go", "a/b/c.go"}, "a/(a)[b/(a/b)[c.go#3 d.go#2] e.go#1] f.go#0"},
+		{[]string{"x/y/z/w.go"}, "x/y/z/(x/y/z)[w.go#0]"},
+		{[]string{"x/y/a.go", "x/y/z/w.go"}, "x/y/(x/y)[z/(x/y/z)[w.go#1] a.go#0]"},
+		{[]string{"Z.go", "a/x.go", "B/y.go"}, "B/(B)[y.go#2] a/(a)[x.go#1] Z.go#0"},
+	} {
+		files := make([]fileView, len(c.paths))
+		for i, p := range c.paths {
+			files[i].Filename, files[i].Index = p, i
+		}
+		tree := fileTree(files)
+		if got := show(tree); got != c.want {
+			t.Errorf("%q: got %s, want %s", c.paths, got, c.want)
+		}
+	}
+	files := []fileView{{Index: 0}, {Index: 1}}
+	files[0].Filename, files[1].Filename, files[1].PreviousFilename = "z.go", "new/p.go", "old/p.go"
+	tree := fileTree(files)
+	if n := tree[0]; n.Name != "new" || n.Children[0].File != &files[1] || tree[1].File != &files[0] {
+		t.Errorf("renamed file not under new/, or nodes not pointing into files: %+v", tree)
+	}
+}
+
+// TestFileTreeRender: folder and file names are escaped, and a renamed file's title is "old → new".
+func TestFileTreeRender(t *testing.T) {
+	files := []fileView{{Index: 0}, {Index: 1, Points: 2}}
+	files[0].Filename = `d<&">/f<&">.go`
+	files[1].Filename, files[1].PreviousFilename = "new/p.go", "old/p.go"
+	var b strings.Builder
+	if err := detailsTmpl.ExecuteTemplate(&b, "file-tree", fileTree(files)); err != nil {
+		t.Fatal(err)
+	}
+	want := `<details class="tree-dir" open><summary title="d&lt;&amp;&#34;&gt;">d&lt;&amp;&#34;&gt;/</summary>
+<a href="#file-0" title="d&lt;&amp;&#34;&gt;/f&lt;&amp;&#34;&gt;.go"><span class="fname">f&lt;&amp;&#34;&gt;.go</span></a>
+</details>
+<details class="tree-dir" open><summary title="new">new/</summary>
+<a href="#file-1" title="old/p.go → new/p.go"><span class="fname">p.go</span><span class="pill pill-quiet">2</span></a>
+</details>
+`
+	if b.String() != want {
+		t.Errorf("got\n%s\nwant\n%s", b.String(), want)
 	}
 }

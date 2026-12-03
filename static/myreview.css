@@ -503,6 +503,9 @@ a.dl-num:hover { color: var(--accent); text-decoration: none; }
 .file-list a > * { min-width: 0; }
 .file-list .pill { flex: none; }
 .file-list .fname { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px var(--mono); }
+.file-list summary { padding: 4px 8px; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px var(--mono); color: var(--muted); cursor: pointer; }
+.file-list summary:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.tree-dir > :not(summary) { margin: 2px 0 0 12px; }
 .file-list .label { margin: var(--s4) 0 var(--s1) 8px; }
 .file-list .confirm { padding: 0 8px 6px; font-size: 12.5px; }
 .file-list .point-ref { display: flex; gap: var(--s3); padding: 4px 8px; color: var(--muted); }

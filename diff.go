@@ -504,6 +504,60 @@ type diffView struct {
 	Other     []otherFile // the files of items not in the diff (not in the PR, or past the truncation), in first-item order
 	OtherN    int         // the number of items in Other
 	Truncated bool
+	Tree      []treeNode // Files as a folder tree, for the file list
+}
+
+// treeNode is a row of the diff view's file tree: a folder (File nil; Name may be a merged chain "x/y/z") or a file.
+type treeNode struct {
+	Name     string
+	Path     string
+	File     *fileView
+	Children []treeNode
+}
+
+// fileTree is files as a tree by their paths: at each level folders, then files, by name; a folder whose only child
+// is a folder is merged with it into one row.
+func fileTree(files []fileView) []treeNode {
+	type entry struct {
+		parts []string
+		f     *fileView
+	}
+	var level func(es []entry, dir string) []treeNode
+	level = func(es []entry, dir string) []treeNode {
+		var nodes []treeNode
+		sub := map[string][]entry{}
+		for _, e := range es {
+			if len(e.parts) == 1 {
+				nodes = append(nodes, treeNode{Name: e.parts[0], Path: e.f.Filename, File: e.f})
+			} else {
+				sub[e.parts[0]] = append(sub[e.parts[0]], entry{e.parts[1:], e.f})
+			}
+		}
+		for name, es := range sub {
+			n := treeNode{Name: name, Path: dir + name}
+			n.Children = level(es, n.Path+"/")
+			if len(n.Children) == 1 && n.Children[0].File == nil { // the child is already merged with its own chain
+				c := n.Children[0]
+				n = treeNode{Name: name + "/" + c.Name, Path: c.Path, Children: c.Children}
+			}
+			nodes = append(nodes, n)
+		}
+		slices.SortFunc(nodes, func(a, b treeNode) int {
+			if (a.File == nil) != (b.File == nil) {
+				if a.File == nil {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(a.Name, b.Name)
+		})
+		return nodes
+	}
+	es := make([]entry, len(files))
+	for i := range files {
+		es[i] = entry{strings.Split(files[i].Filename, "/"), &files[i]}
+	}
+	return level(es, "")
 }
 
 // otherFile is a file not in the diff: its items with no line in Texts in Outside, the others on Unchanged Rows.
@@ -731,6 +785,7 @@ func newDiffView(d prDiff, items, comments []checkItem, threads []threadView, te
 		}
 		v.Files = append(v.Files, fv)
 	}
+	v.Tree = fileTree(v.Files)
 	return v
 }
 
