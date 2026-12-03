@@ -376,7 +376,7 @@ func TestChatManagerEndKillsRunningAgent(t *testing.T) {
 	if _, err := m.ask(chatPR, st, "f2", "Again"); err != errChatBusy {
 		t.Errorf("second ask while running: %v, want busy", err)
 	}
-	tmp := filepath.Dir(m.s.ws.Dir)
+	tmp := filepath.Dir(strings.TrimSpace(readFile(t, rec+"/cwd"))) // the checkout's parent; m.s.ws is guarded by the running question
 	uuid := sessionArg(t, recordedArgs(t, rec), "--session-id")
 	m.end(prKey(chatPR))
 	turns := <-done
@@ -400,6 +400,31 @@ func TestChatManagerEndKillsRunningAgent(t *testing.T) {
 		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s not removed: %v", p, err)
 		}
+	}
+}
+
+// A first Codex answer ended mid-run has no session id yet; its rollout must still go, by the thread id it printed.
+func TestChatManagerEndDeletesRunningCodexRollout(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	rollout := home + "/sessions/2026/12/03/rollout-2026-12-03T10-00-00-t-42.jsonl"
+	rec := fakeAgent(t, "codex", `mkdir -p `+filepath.Dir(rollout)+` && touch `+rollout+`
+echo '{"type":"thread.started","thread_id":"t-42"}'; touch $rec/started; sleep 30`)
+	m, _, _ := testChat(t)
+	st := chatStatus()
+	st.Metrics.Steps[0].Agent, st.Metrics.Steps[0].RequestedModel = "codex", ""
+	done := make(chan error)
+	go func() {
+		_, err := m.ask(chatPR, st, "p0", "Q")
+		done <- err
+	}()
+	for _, err := os.Stat(rec + "/started"); err != nil; _, err = os.Stat(rec + "/started") {
+		time.Sleep(10 * time.Millisecond)
+	}
+	m.end(prKey(chatPR))
+	<-done
+	if _, err := os.Stat(rollout); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("rollout not removed: %v", err)
 	}
 }
 

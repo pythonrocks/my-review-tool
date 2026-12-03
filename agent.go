@@ -413,14 +413,14 @@ func runChat(ctx context.Context, agent, model, sessionID string, first bool, in
 		return "", id, nil, errNotFound, fmt.Errorf("unknown agent %q", agent)
 	}
 	p, err := runProcess(ctx, agent, args, input, dir)
-	if ctx.Err() != nil {
-		return "", id, nil, "", ctx.Err()
-	}
-	if agent == "codex" && first {
+	if agent == "codex" && first { // before the ctx check, so a cancelled first answer still returns its transcript's id
 		id = ""
 		if cliSessionRe.MatchString(p.events.thread) {
 			id = p.events.thread
 		}
+	}
+	if ctx.Err() != nil {
+		return "", id, nil, "", ctx.Err()
 	}
 	if kind, err := p.failure(err); err != nil {
 		return "", id, p.usage, kind, err
