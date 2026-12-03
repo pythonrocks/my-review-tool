@@ -32,6 +32,8 @@ type stepResult struct {
 	// Reconciliation only: the groups (computed fields set by mergeGroups) and the ungrouped ids.
 	Groups    []mergeGroup
 	Unchanged []string
+	Earlier   []earlierMatch // as parsed
+	Resolved  []earlierItem  // set by resolvedEarlier
 	// Metrics, also set on error returns.
 	Usage            *agentUsage // nil when the agent produced no final report
 	ErrorKind        string      // of a failed run; runStep sets errTimeout and errCancelled
@@ -105,13 +107,17 @@ func newWorkflow(cfg config, fetch func(ctx context.Context, repo string) (*poli
 		res, err := run(ctx, sc.Agent, input, ws.Dir, ws.Tmp, "risk-assessment", areaNames(ws.Policy.Areas), cfg.SkillsDir, sc.Model)
 		return withStepConfig(res, sc), err
 	}
-	recon := func(ctx context.Context, pr pullRequest, ws workspace, items []reconciliationItem) (stepResult, error) {
+	recon := func(ctx context.Context, pr pullRequest, ws workspace, items []reconciliationItem, earlier []earlierItem) (stepResult, error) {
 		sc := ws.Policy.Reconciliation
-		input := reconciliationInput(sc.Prompt, pr, pr.HeadSHA, ws.Description, ws.Diff, items)
+		input := reconciliationInput(sc.Prompt, pr, pr.HeadSHA, ws.Description, ws.Diff, items, earlier)
 		res, err := run(ctx, sc.Agent, input, ws.Dir, ws.Tmp, "reconciliation", nil, cfg.SkillsDir, sc.Model)
 		if err == nil {
-			if res.Groups, err = mergeGroups(items, res); err != nil {
-				res.ErrorKind = errBadOutput
+			res.Groups, err = mergeGroups(items, res)
+			if err == nil {
+				res.Resolved, err = resolvedEarlier(items, earlier, res.Earlier)
+			}
+			if err != nil {
+				res.Groups, res.Resolved, res.ErrorKind = nil, nil, errBadOutput
 			}
 		}
 		return withStepConfig(res, sc), err
@@ -165,9 +171,9 @@ func runStep(ctx context.Context, name string, s step, pr pullRequest, ws worksp
 
 // runWorkflow reads the repository policy, prepares the workspace, runs code, security and architectural review in
 // parallel on it, then risk assessment with their findings if all three succeeded. It returns a failed status with the first
-// failing step and its reason, or a done status with the findings, the code review's summary and the
-// risk decision. The workspace is removed before it returns.
-func runWorkflow(ctx context.Context, pr pullRequest, w workflow) jobStatus {
+// failing step and its reason, or a done status with the findings, the code review's summary, the
+// risk decision and the items of earlier, an earlier review's, that it no longer finds. The workspace is removed before it returns.
+func runWorkflow(ctx context.Context, pr pullRequest, w workflow, earlier []earlierItem) jobStatus {
 	m := &reviewMetrics{StartedAt: time.Now().UTC(), Steps: []stepMetrics{}}
 	fail := func(step, reason string) jobStatus {
 		m.FinishedAt = time.Now().UTC()
@@ -248,18 +254,25 @@ func runWorkflow(ctx context.Context, pr pullRequest, w workflow) jobStatus {
 	st := jobStatus{Status: statusDone, Summary: summary, Findings: findings, HeadSHA: pr.HeadSHA, Metrics: m,
 		Threshold: pol.Threshold, ThresholdSource: pol.ThresholdSource, SensitiveAreas: names, AreasSource: pol.AreasSource,
 		riskDecision: decideRisk(findings, areas, res.Points, pol.Threshold, names)}
-	// Reconciliation runs after the decision and never changes it; its failure leaves the items unmerged.
-	if items := reconciliationItems(st); w.reconciliation != nil && len(items) >= 2 {
+	// Reconciliation runs after the decision and never changes it; its failure leaves the items unmerged and
+	// marks nothing resolved. With no current items, every earlier item is resolved without it.
+	items := reconciliationItems(st)
+	switch {
+	case len(items) == 0:
+		st.Resolved = earlier
+	case w.reconciliation != nil && (len(items) >= 2 || len(earlier) > 0):
 		rec := func(ctx context.Context, pr pullRequest, ws workspace) (stepResult, error) {
-			return w.reconciliation(ctx, pr, ws, items)
+			return w.reconciliation(ctx, pr, ws, items, earlier)
 		}
 		res, rm := runStep(ctx, "reconciliation", rec, pr, ws, w.stepTimeout)
 		m.Steps = append(m.Steps, rm)
-		switch rm.Status {
-		case statusDone:
-			st.Groups = res.Groups
-		case statusCancelled:
+		switch {
+		case rm.Status == statusDone:
+			st.Groups, st.Resolved = res.Groups, res.Resolved
+		case rm.Status == statusCancelled:
 			return fail("reconciliation", rm.Error)
+		case len(earlier) > 0:
+			st.ReconciliationNote = fmt.Sprintf(reconciliationEarlierNote, rm.Error)
 		default:
 			st.ReconciliationNote = fmt.Sprintf(reconciliationNote, rm.Error)
 		}
@@ -281,6 +294,8 @@ type jobStatus struct {
 	// Of a done workflow: the reconciliation step's groups, or why it failed.
 	Groups             []mergeGroup
 	ReconciliationNote string
+	// Of a done workflow: the earlier review's items it no longer finds, in snapshot order. Not part of resultID.
+	Resolved []earlierItem
 	// Outdated is set by the queue: a done or failed result for an older commit than the PR's current head.
 	Outdated bool
 	// last is set by enqueue: the status, recommendation and risk of the PR's last finished (done or failed) result,
@@ -395,7 +410,7 @@ func (q *reviewQueue) sync(prs []pullRequest) {
 	q.dispatch()
 }
 
-// prune deletes saved results and pending reviews of closed PRs in every repo of repos that s fetched successfully.
+// prune deletes saved results, pending reviews and earlier items snapshots of closed PRs in every repo of repos that s fetched successfully.
 // It does nothing when s has a global gh error.
 func (q *reviewQueue) prune(repos []string, s pollSnapshot) {
 	if s.Global != "" {
@@ -411,6 +426,7 @@ func (q *reviewQueue) prune(repos []string, s pollSnapshot) {
 		if _, failed := s.Errors[repo]; !failed {
 			q.store.prune(repo, open) // prune matches only repo's files, so other repos' keys in open are harmless
 			q.pending.prune(repo, open)
+			q.store.earlierStore().prune(repo, open)
 		}
 	}
 }
@@ -491,9 +507,30 @@ func (q *reviewQueue) enqueue(key string, pr pullRequest) {
 		}
 	}
 	now := q.now()
+	if prev := q.jobs[key]; prev != nil && prev.Status == statusDone && prev.HeadSHA != pr.HeadSHA {
+		q.store.saveEarlier(pr, earlierSnapshot{Repo: pr.Repo, Number: pr.Number, HeadSHA: prev.HeadSHA, Items: earlierItems(prev.jobStatus)})
+	}
 	q.jobs[key] = &job{pr: pr, jobStatus: jobStatus{Status: statusQueued, HeadSHA: pr.HeadSHA, last: last}, seenAt: now, queuedAt: now, attempt: attempt}
 	q.store.remove(key) // a queued or running job has no file, so it is queued again after a restart
 	q.fifo = append(q.fifo, key)
+}
+
+// maxEarlier caps a snapshot's items; carried resolved items are dropped first.
+const maxEarlier = 200
+
+// earlierItems are st's "What to check" rows (groups merged) as earlier items, then st's resolved items.
+func earlierItems(st jobStatus) []earlierItem {
+	var items []earlierItem
+	for _, it := range checkItems(newReport("", 0, st), st, pendingPR{}) {
+		step := cmp.Or(it.Finding.Step, "risk assessment")
+		if it.Group != nil {
+			step = strings.Join(it.Group.Steps, ", ")
+		}
+		items = append(items, earlierItem{ID: it.ID, Commit: st.HeadSHA, Step: step, Severity: it.Finding.Severity,
+			File: it.File, Line: it.Line, Title: it.Title, Text: it.Text})
+	}
+	items = append(items, st.Resolved...)
+	return items[:min(len(items), maxEarlier)]
 }
 
 func (q *reviewQueue) dispatch() {
@@ -506,8 +543,9 @@ func (q *reviewQueue) dispatch() {
 		q.running++
 		pr, wf := j.pr, q.wf // sync replaces j.pr and setWorkflow q.wf under the lock; a running job keeps its workflow
 		runID, queuedAt, attempt := rand.Text(), j.queuedAt.UTC(), j.attempt
+		earlier := q.store.loadEarlier(pr, pr.HeadSHA)
 		go func() {
-			st := runWorkflow(ctx, pr, wf)
+			st := runWorkflow(ctx, pr, wf, earlier)
 			cancel()
 			st.Metrics.RunID, st.Metrics.QueuedAt, st.Metrics.Attempt = runID, queuedAt, attempt
 			outcome := statusCancelled

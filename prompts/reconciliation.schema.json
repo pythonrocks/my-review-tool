@@ -1,7 +1,7 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["groups", "unchanged"],
+  "required": ["groups", "unchanged", "earlier"],
   "properties": {
     "groups": {
       "type": "array",
@@ -19,6 +19,19 @@
         }
       }
     },
-    "unchanged": {"type": "array", "items": {"type": "string"}, "description": "Ids of the items in no group."}
+    "unchanged": {"type": "array", "items": {"type": "string"}, "description": "Ids of the items in no group."},
+    "earlier": {
+      "type": "array",
+      "description": "One entry per earlier item (e ids); empty when there are none.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "same_as"],
+        "properties": {
+          "id": {"type": "string", "description": "The earlier item's id."},
+          "same_as": {"type": "array", "items": {"type": "string"}, "description": "Ids of the current items that report the same issue; empty when none does."}
+        }
+      }
+    }
   }
 }
