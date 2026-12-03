@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"html"
 	"net/http"
@@ -38,7 +39,7 @@ func TestSettingsPageShowsHandEditedConfig(t *testing.T) {
 	mustContain(t, body,
 		"<title>Settings — myReview</title>", `<a class="back-link" href="/">`,
 		`<input type="hidden" name="repo" value="a/b">`, `<input type="hidden" name="repo" value="c/d">`,
-		"Code review uses codex, Security review uses claude, Risk assessment uses claude",
+		"Code review uses codex, Security review uses claude, Architectural review uses claude, Risk assessment uses claude",
 		"my &lt;review&gt; prompt", html.EscapeString(securityReviewPrompt)[:200], `name="prompt_risk_assessment"`,
 		`name="prompt_reconciliation"`, `hx-get="/settings/prompt-default?step=reconciliation"`, html.EscapeString(reconciliationPrompt)[:200],
 		`hx-get="/settings/status/gh" hx-trigger="load"`, `<h2 id="repos-h" tabindex="-1">`, `hx-get="/settings/status/codex" hx-trigger="load"`,
@@ -213,7 +214,8 @@ func TestSettingsStatus(t *testing.T) {
 
 func TestSettingsPromptDefault(t *testing.T) {
 	h := newConfigHolder(defaultConfig(), "myreview.json")
-	for step, prompt := range map[string]string{"risk_assessment": riskPrompt, "reconciliation": reconciliationPrompt} {
+	for step, prompt := range map[string]string{"risk_assessment": riskPrompt, "reconciliation": reconciliationPrompt,
+		"architectural_review": architecturalReviewPrompt} {
 		rec := settingsReq(t, h, localReq(http.MethodGet, "/settings/prompt-default?step="+step, ""))
 		want := `<textarea id="prompt-` + step + `" name="prompt_` + step + `" rows="16" spellcheck="false">` + "\n" + html.EscapeString(prompt) + "</textarea>"
 		if rec.Code != http.StatusOK || rec.Body.String() != want {
@@ -234,7 +236,8 @@ func settingsForm(cfg config, agent string, repos ...string) url.Values {
 		"prompt_risk_assessment": {cfg.Steps.RiskAssessment.Prompt}, "skills_dir": {cfg.skillsDirRaw},
 		"model_code_review": {cfg.Steps.CodeReview.Model}, "model_security_review": {cfg.Steps.SecurityReview.Model},
 		"model_risk_assessment": {cfg.Steps.RiskAssessment.Model},
-		"prompt_reconciliation": {cfg.Steps.Reconciliation.Prompt}, "model_reconciliation": {cfg.Steps.Reconciliation.Model}}
+		"prompt_reconciliation": {cfg.Steps.Reconciliation.Prompt}, "model_reconciliation": {cfg.Steps.Reconciliation.Model},
+		"prompt_architectural_review": {cfg.Steps.ArchitecturalReview.Prompt}, "model_architectural_review": {cfg.Steps.ArchitecturalReview.Model}}
 	return v
 }
 
@@ -268,10 +271,11 @@ func TestSettingsSaveFirstLaunch(t *testing.T) {
 		t.Errorf("config mode %v, want 0600", m)
 	}
 	got, err := loadConfig(path)
-	if err != nil || len(got.Repositories) != 1 || got.Steps.CodeReview.Agent != "codex" || got.Steps.SecurityReview.Agent != "codex" || got.Steps.RiskAssessment.Agent != "codex" || got.Steps.Reconciliation.Agent != "codex" {
+	if err != nil || len(got.Repositories) != 1 || got.Steps.CodeReview.Agent != "codex" || got.Steps.SecurityReview.Agent != "codex" || got.Steps.RiskAssessment.Agent != "codex" || got.Steps.Reconciliation.Agent != "codex" ||
+		got.Steps.ArchitecturalReview.Agent != "codex" {
 		t.Errorf("saved %+v, %v", got, err)
 	}
-	if saved := readFile(t, path); !strings.Contains(saved, `"skills_dir": ""`) || strings.Count(saved, `"model": ""`) != 4 {
+	if saved := readFile(t, path); !strings.Contains(saved, `"skills_dir": ""`) || strings.Count(saved, `"model": ""`) != 5 {
 		t.Errorf("empty skills folder or models not written: %s", saved)
 	}
 	if len(applied) != 1 || h.get().Repositories[0] != "a/b" {
@@ -379,6 +383,45 @@ func TestSettingsPageShowsSkillsDirAndModelsEscaped(t *testing.T) {
 		`name="model_security_review" value="" placeholder="Codex default" autocomplete`)
 	if strings.Contains(body, `list="claude-models"`) {
 		t.Error("Claude suggestions on a Codex step")
+	}
+}
+
+// The architectural review prompt and model are shown, saved, and used by the next workflow.
+func TestSettingsSaveArchitecturalReview(t *testing.T) {
+	path := writeConfig(t, `{"repositories": ["a/b"]}`)
+	dir := filepath.Dir(path)
+	h, _ := holderFor(t, path)
+	var applied config
+	h.onApply = func(c config) { applied = c }
+	mustContain(t, settingsReq(t, h, localReq(http.MethodGet, "/settings", "")).Body.String(),
+		`>Code review</button><button type="button" role="tab" id="tab-security_review"`,
+		`>Security review</button><button type="button" role="tab" id="tab-architectural_review"`,
+		`hx-get="/settings/prompt-default?step=architectural_review"`, `name="prompt_architectural_review"`,
+		html.EscapeString(architecturalReviewPrompt)[:200], `<label class="label" for="model-architectural_review">Architectural review</label>`,
+		`name="model_architectural_review" value=""`)
+	v := settingsForm(h.get(), "", "a/b")
+	v.Set("prompt_architectural_review", "MY ARCH PROMPT")
+	v.Set("model_architectural_review", "sonnet")
+	if rec := postSettings(t, h, v, true, ""); rec.Header().Get("HX-Redirect") != "/" {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if got := readFile(t, filepath.Join(dir, "prompts", "architectural-review.md")); got != "MY ARCH PROMPT" {
+		t.Errorf("prompt file = %q", got)
+	}
+	var saved struct{ Steps map[string]map[string]string }
+	json.Unmarshal([]byte(readFile(t, path)), &saved)
+	if s := saved.Steps["architectural_review"]; s["prompt_file"] != "prompts/architectural-review.md" || s["model"] != "sonnet" {
+		t.Errorf("saved step = %v", s)
+	}
+	var input, model string
+	run := func(_ context.Context, _, in, _, _, _ string, _ []string, _, m string) (stepResult, error) {
+		input, model = in, m
+		return stepResult{}, nil
+	}
+	w := newWorkflow(applied, fixedPolicy(t, "", nil), run)
+	pol, _ := w.policy(context.Background(), "a/b")
+	if _, err := w.architecturalReview(context.Background(), pr(1), workspace{Policy: pol}); err != nil || !strings.HasPrefix(input, "MY ARCH PROMPT\n\n") || model != "sonnet" {
+		t.Errorf("next workflow: %v, model %q, input %q", err, model, input)
 	}
 }
 

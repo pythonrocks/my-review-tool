@@ -31,6 +31,8 @@ var (
 	codeReviewPrompt string
 	//go:embed prompts/security-review.md
 	securityReviewPrompt string
+	//go:embed prompts/architectural-review.md
+	architecturalReviewPrompt string
 	//go:embed prompts/findings.schema.json
 	findingsSchema string
 	//go:embed prompts/code-review.schema.json

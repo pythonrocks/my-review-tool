@@ -159,12 +159,13 @@ func TestRunWorkflowMetricsDone(t *testing.T) {
 		return workspace{Tmp: tmp, Diff: diff}, nil
 	}
 	before := time.Now().UTC()
-	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, prep, review, review, risk, time.Minute, nil})
+	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, prep, review, review, review, risk, time.Minute, nil})
 	m := st.Metrics
 	if st.Status != statusDone || m == nil || m.DiffFiles != 1 || m.DiffBytes != len(diff) || m.StartedAt.Before(before) || m.FinishedAt.Before(m.StartedAt) {
 		t.Fatalf("metrics = %s", js(m))
 	}
-	if names := []string{m.Steps[0].Step, m.Steps[1].Step, m.Steps[2].Step}; len(m.Steps) != 3 || !slices.Equal(names, []string{"code review", "security review", "risk assessment"}) {
+	if names := []string{m.Steps[0].Step, m.Steps[1].Step, m.Steps[2].Step, m.Steps[3].Step}; len(m.Steps) != 4 ||
+		!slices.Equal(names, []string{"code review", "security review", "architectural review", "risk assessment"}) {
 		t.Fatalf("steps = %s", js(m.Steps))
 	}
 	for i, s := range m.Steps {
@@ -175,7 +176,7 @@ func TestRunWorkflowMetricsDone(t *testing.T) {
 	if s := m.Steps[0]; s.Items != 1 || s.Usage != u || s.Agent != "claude" || s.PromptSHA != "p" || s.WallMs < 2 {
 		t.Errorf("code review = %s", js(s))
 	}
-	if s := m.Steps[2]; s.Items != 3 || s.Usage != nil {
+	if s := m.Steps[3]; s.Items != 3 || s.Usage != nil {
 		t.Errorf("risk = %s", js(s))
 	}
 }
@@ -189,23 +190,25 @@ func TestRunWorkflowMetricsFailedAndCancelledSibling(t *testing.T) {
 		<-ctx.Done()
 		return stepResult{Agent: "codex", PromptSHA: "q"}, ctx.Err()
 	}
-	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, okPrepare, fail, block, asRisk(neverStep(t)), time.Minute, nil})
-	if st.Status != statusFailed || st.FailedStep != "code review" || st.Metrics == nil || len(st.Metrics.Steps) != 2 {
+	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, okPrepare, fail, block, block, asRisk(neverStep(t)), time.Minute, nil})
+	if st.Status != statusFailed || st.FailedStep != "code review" || st.Metrics == nil || len(st.Metrics.Steps) != 3 {
 		t.Fatalf("result = %+v, metrics %s", st, js(st.Metrics))
 	}
 	if s := st.Metrics.Steps[0]; s.Status != statusFailed || s.ErrorKind != errAgentError || s.Error != "Credit balance is too low" || s.Usage != u || s.PromptSHA != "p" {
 		t.Errorf("failed step = %s", js(s))
 	}
-	if s := st.Metrics.Steps[1]; s.Status != statusCancelled || s.ErrorKind != errCancelled || s.Usage != nil || s.Agent != "codex" || s.PromptSHA != "q" {
-		t.Errorf("cancelled sibling = %s", js(s))
+	for _, s := range st.Metrics.Steps[1:] {
+		if s.Status != statusCancelled || s.ErrorKind != errCancelled || s.Usage != nil || s.Agent != "codex" || s.PromptSHA != "q" {
+			t.Errorf("cancelled sibling = %s", js(s))
+		}
 	}
 
 	// An error without a kind is "other".
 	plain := func(context.Context, pullRequest, workspace) (stepResult, error) {
 		return stepResult{}, errors.New("boom")
 	}
-	st = runWorkflow(context.Background(), pr(1), workflow{noPolicy, okPrepare, okStep, okStep, asRisk(plain), time.Minute, nil})
-	if s := st.Metrics.Steps[2]; len(st.Metrics.Steps) != 3 || s.Step != "risk assessment" || s.Status != statusFailed || s.ErrorKind != errOther {
+	st = runWorkflow(context.Background(), pr(1), workflow{noPolicy, okPrepare, okStep, okStep, okStep, asRisk(plain), time.Minute, nil})
+	if s := st.Metrics.Steps[3]; len(st.Metrics.Steps) != 4 || s.Step != "risk assessment" || s.Status != statusFailed || s.ErrorKind != errOther {
 		t.Errorf("risk step = %s", js(st.Metrics.Steps))
 	}
 }
@@ -215,7 +218,7 @@ func TestRunWorkflowMetricsTimeout(t *testing.T) {
 		<-ctx.Done()
 		return stepResult{}, ctx.Err()
 	}
-	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, okPrepare, okStep, block, asRisk(neverStep(t)), 10 * time.Millisecond, nil})
+	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, okPrepare, okStep, block, okStep, asRisk(neverStep(t)), 10 * time.Millisecond, nil})
 	if s := st.Metrics.Steps[1]; s.Status != statusFailed || s.ErrorKind != errTimeout || s.Usage != nil || s.WallMs < 10 || s.Error != "timed out after 10ms" {
 		t.Errorf("timed out step = %s", js(s))
 	}
@@ -231,7 +234,7 @@ func TestRunWorkflowMetricsWholeRunCancelled(t *testing.T) {
 		<-ctx.Done()
 		return stepResult{}, ctx.Err()
 	}
-	st := runWorkflow(ctx, pr(1), workflow{noPolicy, okPrepare, block, block, asRisk(neverStep(t)), time.Minute, nil})
+	st := runWorkflow(ctx, pr(1), workflow{noPolicy, okPrepare, block, block, block, asRisk(neverStep(t)), time.Minute, nil})
 	for _, s := range st.Metrics.Steps {
 		if s.Status != statusCancelled || s.ErrorKind != errCancelled {
 			t.Errorf("step = %s", js(s))
@@ -247,8 +250,8 @@ func TestRunWorkflowMetricsPolicyAndPrepareFailures(t *testing.T) {
 		return workspace{}, errors.New("too large")
 	}
 	for _, w := range []workflow{
-		{badPolicy, okPrepare, neverStep(t), neverStep(t), asRisk(neverStep(t)), time.Minute, nil},
-		{noPolicy, badPrepare, neverStep(t), neverStep(t), asRisk(neverStep(t)), time.Minute, nil},
+		{badPolicy, okPrepare, neverStep(t), neverStep(t), neverStep(t), asRisk(neverStep(t)), time.Minute, nil},
+		{noPolicy, badPrepare, neverStep(t), neverStep(t), neverStep(t), asRisk(neverStep(t)), time.Minute, nil},
 	} {
 		st := runWorkflow(context.Background(), pr(1), w)
 		if st.Status != statusFailed || st.Metrics == nil || st.Metrics.FinishedAt.IsZero() || !strings.Contains(js(st.Metrics), `"steps":[]`) {
@@ -261,6 +264,7 @@ func TestNewWorkflowPromptSHAAndErrorKind(t *testing.T) {
 	var cfg config
 	cfg.Steps.CodeReview = stepConfig{Agent: "claude", Prompt: "CODE PROMPT"}
 	cfg.Steps.SecurityReview = stepConfig{Agent: "claude", Prompt: "SEC PROMPT", Model: "sonnet"}
+	cfg.Steps.ArchitecturalReview = stepConfig{Agent: "claude", Prompt: "ARCH PROMPT", Model: "fable"}
 	cfg.Steps.RiskAssessment = stepConfig{Agent: "codex", Prompt: "RISK PROMPT"}
 	run := func(_ context.Context, agent, _, _, _, step string, _ []string, _, _ string) (stepResult, error) {
 		if step == "risk-assessment" {
@@ -272,25 +276,25 @@ func TestNewWorkflowPromptSHAAndErrorKind(t *testing.T) {
 		w := newWorkflow(cfg, fixedPolicy(t, policyText, nil), run)
 		w.prepare = okPrepare
 		st := runWorkflow(context.Background(), pr(1), w)
-		if len(st.Metrics.Steps) != 3 {
+		if len(st.Metrics.Steps) != 4 || st.Metrics.Steps[2].Step != "architectural review" || st.Metrics.Steps[2].Agent != "claude" {
 			t.Fatalf("steps = %s", js(st.Metrics.Steps))
 		}
-		if s := st.Metrics.Steps[2]; s.Status != statusFailed || s.ErrorKind != errNotFound || s.Agent != "codex" {
+		if s := st.Metrics.Steps[3]; s.Status != statusFailed || s.ErrorKind != errNotFound || s.Agent != "codex" {
 			t.Errorf("risk = %s", js(s))
 		}
 		var out, models []string
 		for _, s := range st.Metrics.Steps {
 			out, models = append(out, s.PromptSHA), append(models, s.RequestedModel)
 		}
-		if want := []string{"opus", "sonnet", ""}; !slices.Equal(models, want) { // default claude, set, default codex
+		if want := []string{"opus", "sonnet", "fable", ""}; !slices.Equal(models, want) { // default claude, set, set, default codex
 			t.Errorf("requested_model = %q, want %q", models, want)
 		}
-		if b := js(st.Metrics.Steps[2]); strings.Contains(b, "requested_model") {
+		if b := js(st.Metrics.Steps[3]); strings.Contains(b, "requested_model") {
 			t.Errorf("codex default step JSON has requested_model: %s", b)
 		}
 		return out
 	}
-	if got, want := shas(`{"steps":{"security_review":{"prompt":"POLICY SEC v1"}}}`), []string{promptHash("CODE PROMPT"), promptHash("POLICY SEC v1"), promptHash("RISK PROMPT")}; !slices.Equal(got, want) {
+	if got, want := shas(`{"steps":{"security_review":{"prompt":"POLICY SEC v1"}}}`), []string{promptHash("CODE PROMPT"), promptHash("POLICY SEC v1"), promptHash("ARCH PROMPT"), promptHash("RISK PROMPT")}; !slices.Equal(got, want) {
 		t.Errorf("prompt_sha = %q, want %q", got, want)
 	}
 	if got := shas(`{"steps":{"security_review":{"prompt":"POLICY SEC v2"}}}`); got[1] != promptHash("POLICY SEC v2") || got[0] != promptHash("CODE PROMPT") {

@@ -29,16 +29,16 @@ The same page is the Settings page: the app menu's **Settings…** (Cmd-,) and t
 - **Models**: one text field per step for its `model`. Empty uses the agent's default; the placeholder shows it (`opus` for Claude, `Codex default` for Codex) and follows the chosen agent, and a Claude step suggests `opus`, `sonnet`, `fable` and `haiku`. Any name the CLI accepts works, for example `sonnet` or a full model id. Switching the agent does not clear the models.
 - **Skills**: the skills folder, `skills_dir`, shown as written in the file (for example `~/review-skills`). Claude steps only; empty turns skills off. See [Skills](#skills).
 - **Repositories**: the watched repositories, each with a Remove button, and a search field with an **Add** button (both need JavaScript). Typing in the field suggests up to 20 of your repositories that contain the text (case-insensitive). The list comes from `gh api user/repos` (owned, collaborator and organization member repositories), fetched once per app session in the background on the first search; it is capped at 1,000 repositories and 60 seconds (about 17 s for 450 repositories), shows "Loading your repositories…" meanwhile, and on failure shows the reason with a Retry button. Pick a suggestion, or type `owner/name` and press Enter or **Add**: a name not in the list is checked with `gh repo view` (15 s), and the chip gets GitHub's spelling. A malformed name, a duplicate, a 101st repository or a repository that is not found is refused with a message. A repository added here is not checked again on Save.
-- **Prompts**: one tab per step (code review, security review, risk assessment, reconciliation) with the current prompt and **Reset to default**, which puts the built-in prompt back in the text box (saved only with Save). A repository's `.myreview.json` can still override them (see [Repository policy](#repository-policy)).
+- **Prompts**: one tab per step (code review, security review, architectural review, risk assessment, reconciliation) with the current prompt and **Reset to default**, which puts the built-in prompt back in the text box (saved only with Save). A repository's `.myreview.json` can still override them (see [Repository policy](#repository-policy)).
 - **Save**: validates the input and on success opens the dashboard. Errors (a blank prompt, a prompt over 64 KiB or with a NUL byte, a repository that is not `owner/name` in GitHub's charset or that `gh repo view` cannot see, more than 100 repositories, a model that starts with `-` or contains whitespace, a skills folder that does not exist or is not a directory) show on the page, a model or skills folder error also under its field, with your input kept, and nothing is written.
 
 Saving writes the config file with mode 0600 through a temp file and a rename (a symlinked config is updated at its target). Only `repositories`, `skills_dir`, `steps.<step>.agent` (when an agent was chosen), `steps.<step>.prompt_file` and `steps.<step>.model` are changed; every other key, unknown ones included, is kept. The file is re-marshalled: keys come out sorted and the formatting is normalized to a 2-space indent, so hand-made layout does not survive a Save.
 
-A prompt equal to the built-in one is saved as `prompt_file: ""`, so later built-in improvements apply. An unchanged custom prompt keeps its `prompt_file`. An edited prompt is written to `prompts/<code-review|security-review|risk-assessment|reconciliation>.md` next to the config file (directory 0700, file 0600) and referenced as `prompt_file`. These files stay after a Reset to default.
+A prompt equal to the built-in one is saved as `prompt_file: ""`, so later built-in improvements apply. An unchanged custom prompt keeps its `prompt_file`. An edited prompt is written to `prompts/<code-review|security-review|architectural-review|risk-assessment|reconciliation>.md` next to the config file (directory 0700, file 0600) and referenced as `prompt_file`. These files stay after a Reset to default.
 
 Live apply: a Save takes effect without a restart for `repositories` and `steps`. The poller polls at once with the new repositories, and a new repository shows "loading pull requests…" under Watched repositories until its pull requests appear, within seconds after that poll; a removed repository's pull requests leave the dashboard and its queued and running reviews are cancelled, while its saved results stay on disk (re-adding it shows them again). A new agent, prompt, model or skills folder applies to the next review that starts; a running review finishes with the settings it started with. `concurrency`, `quiet_period`, `auto_review_max_age` and `skip` still need a restart.
 
-Every open PR in a watched repository created within `auto_review_max_age` (default 7 days) gets three agent runs, plus a fourth for reconciliation when the review lists at least two items, so watching a busy repository costs a lot of agent time. Older PRs are shown as `on demand` and reviewed only when you click Review.
+Every open PR in a watched repository created within `auto_review_max_age` (default 7 days) gets four agent runs, plus a fifth for reconciliation when the review lists at least two items, so watching a busy repository costs a lot of agent time. Older PRs are shown as `on demand` and reviewed only when you click Review.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -50,18 +50,19 @@ Every open PR in a watched repository created within `auto_review_max_age` (defa
 | `skills_dir` | `""` | Path of a folder of skills the Claude agent may use, see [Skills](#skills); empty is off. A leading `~` is your home directory, a relative path is relative to the directory of the config file. Can be set on the Settings page |
 | `skip` | `[]` | Array of rules; a PR matching any rule is not reviewed, see [Skip rules](#skip-rules). Each rule is `{"label": "<regex>"}` (any label name of the PR), `{"title": "<regex>"}` (the PR title) or `{"author": "<regex>"}` (the author login as `gh` reports it) |
 
-`steps` has four optional entries, `code_review`, `security_review`, `risk_assessment` and `reconciliation`; other step names are ignored, and an omitted entry or field keeps its default:
+`steps` has five optional entries, `code_review`, `security_review`, `architectural_review`, `risk_assessment` and `reconciliation`; other step names are ignored, and an omitted entry or field keeps its default:
 
 ```json
 "steps": {
-  "code_review":     {"agent": "claude", "prompt_file": "", "model": ""},
-  "security_review": {"agent": "claude", "prompt_file": "", "model": ""},
-  "risk_assessment": {"agent": "claude", "prompt_file": "", "model": ""},
-  "reconciliation":  {"agent": "claude", "prompt_file": "", "model": ""}
+  "code_review":          {"agent": "claude", "prompt_file": "", "model": ""},
+  "security_review":      {"agent": "claude", "prompt_file": "", "model": ""},
+  "architectural_review": {"agent": "claude", "prompt_file": "", "model": ""},
+  "risk_assessment":      {"agent": "claude", "prompt_file": "", "model": ""},
+  "reconciliation":       {"agent": "claude", "prompt_file": "", "model": ""}
 }
 ```
 
-`reconciliation` is the last step: it merges duplicate and related items of the other three (see [Reconciliation](architecture.md#reconciliation)). A config without it, or without its `agent`, uses the agent the other three steps share when they all use the same one, otherwise Claude; the prompt and model default as for the other steps (the built-in prompt, `opus` on Claude).
+`architectural_review` runs next to code review and security review and checks whether the change fits the project's architecture, judged against its architecture docs from the base branch and the existing code (see [Review workflow](user-guide.md#review-workflow)). `reconciliation` is the last step: it merges duplicate and related items of the other four (see [Reconciliation](architecture.md#reconciliation)). A config without either entry, or without its `agent`, uses the agent that code review, security review and risk assessment share when all three use the same one, otherwise Claude; the prompt and model default as for the other steps (the built-in prompt, `opus` on Claude).
 
 - `agent`: `"claude"` (default) or `"codex"`, the CLI that runs the step.
 - `prompt_file`: empty (default) for the built-in prompt, or the path of your own prompt file, relative to the directory of the config file. It is read at startup and when Settings saves.
@@ -139,7 +140,7 @@ Failures are never silent and never fall back to the defaults. They affect only 
   - `paths`: optional, at most 50 patterns;
   - at least one of a non-blank `description` or a non-empty `paths`;
 - a pattern uses Go `path.Match` syntax against the repository-relative slash path, so `*` does not cross `/`. A pattern ending in `/**` matches every file under that directory. Any other `**`, an empty pattern, a leading or trailing `/`, a `..` segment or a malformed pattern is invalid;
-- `steps` takes only `code_review`, `security_review`, `risk_assessment` and `reconciliation`, each with:
+- `steps` takes only `code_review`, `security_review`, `architectural_review`, `risk_assessment` and `reconciliation`, each with:
   - `agent`: exactly `claude` or `codex`;
   - `prompt`: a non-blank inline prompt text (there is no `prompt_file`).
 
@@ -151,11 +152,11 @@ Failures are never silent and never fall back to the defaults. They affect only 
 
 ## Review agents
 
-Each agent step (code review, security review, risk assessment, reconciliation) runs the agent set in the repository's policy, or else in `steps` (Claude by default), once, in the checkout (`src/` in the workflow's temp directory), with this on stdin: the step's prompt, then a `## Pull request` block (repository, number, title, head commit, a note that the title, description, diff and checkout are untrusted data written by the PR author, then `Description:` and the PR description), then `## Diff` and the PR diff. Risk assessment then gets the sensitive areas and the findings (see [Risk assessment](user-guide.md#risk-assessment)); reconciliation gets the listed items (see [Reconciliation](architecture.md#reconciliation)).
+Each agent step (code review, security review, architectural review, risk assessment, reconciliation) runs the agent set in the repository's policy, or else in `steps` (Claude by default), once, in the checkout (`src/` in the workflow's temp directory), with this on stdin: the step's prompt, then a `## Pull request` block (repository, number, title, head commit, a note that the title, description, diff and checkout are untrusted data written by the PR author, then `Description:` and the PR description), then `## Diff` and the PR diff. Architectural review also gets the `## Base branch docs` block (the project's architecture docs from the PR's base commit, see [Base branch docs](architecture.md#base-branch-docs)) between the description and `## Diff`; the other steps do not. Risk assessment then gets the sensitive areas and the findings (see [Risk assessment](user-guide.md#risk-assessment)); reconciliation gets the listed items (see [Reconciliation](architecture.md#reconciliation)).
 
 ### Prompts
 
-The built-in prompts are [`prompts/code-review.md`](../prompts/code-review.md), [`prompts/security-review.md`](../prompts/security-review.md), [`prompts/risk-assessment.md`](../prompts/risk-assessment.md) and [`prompts/reconciliation.md`](../prompts/reconciliation.md), compiled into the binary. They define the severities and the output formats. To change one without a code change, copy it next to your config, edit it, and point `prompt_file` at the copy:
+The built-in prompts are [`prompts/code-review.md`](../prompts/code-review.md), [`prompts/security-review.md`](../prompts/security-review.md), [`prompts/architectural-review.md`](../prompts/architectural-review.md), [`prompts/risk-assessment.md`](../prompts/risk-assessment.md) and [`prompts/reconciliation.md`](../prompts/reconciliation.md), compiled into the binary. They define the severities and the output formats. To change one without a code change, copy it next to your config, edit it, and point `prompt_file` at the copy:
 
 ```sh
 cp prompts/security-review.md my-security-review.md

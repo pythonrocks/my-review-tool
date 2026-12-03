@@ -23,6 +23,7 @@ type reconFake struct {
 	calls               int
 	agent, input, model string
 	items               []reconciliationItem
+	arch                []finding // the architectural review's findings
 }
 
 // reconWorkflow is newWorkflow with a fake agent: code review, security review and risk assessment return
@@ -35,6 +36,8 @@ func reconWorkflow(t *testing.T, policyText string, code, sec []finding, points 
 			return stepResult{Summary: "S", Findings: code}, nil
 		case "security-review":
 			return stepResult{Findings: sec}, nil
+		case "architectural-review":
+			return stepResult{Findings: rf.arch}, nil
 		case "risk-assessment":
 			return stepResult{Points: points}, nil
 		}
@@ -112,7 +115,7 @@ func TestReconciliationGroupsTwoSteps(t *testing.T) {
 	}
 	m := lastStep(st)
 	if m.Step != "reconciliation" || m.Status != statusDone || m.Items != 1 || m.Agent != "claude" || m.RequestedModel != "opus" ||
-		m.Usage != usage || m.PromptSHA == "" || m.FinishedAt.Before(m.StartedAt) || len(st.Metrics.Steps) != 4 {
+		m.Usage != usage || m.PromptSHA == "" || m.FinishedAt.Before(m.StartedAt) || len(st.Metrics.Steps) != 5 {
 		t.Errorf("metrics = %+v", m)
 	}
 	// Saved and loaded: the group and both originals.
@@ -127,6 +130,34 @@ func TestReconciliationGroupsTwoSteps(t *testing.T) {
 	plain.reconciliation = nil
 	if base := runWorkflow(context.Background(), pullRequest{Repo: "o/r", Number: 1, HeadSHA: "abc"}, plain); !reflect.DeepEqual(base.riskDecision, st.riskDecision) {
 		t.Errorf("decision %+v, without reconciliation %+v", st.riskDecision, base.riskDecision)
+	}
+}
+
+// An architectural review finding reaches risk assessment and reconciliation with its step and the architecture tag,
+// and a group orders it after security review.
+func TestReconciliationArchitecturalReview(t *testing.T) {
+	code := []finding{{Severity: "Low", File: "a.go", Line: 5, Description: "d", Tags: []string{"maintainability"}}}
+	sec := []finding{{Severity: "Medium", File: "a.go", Line: 5, Description: "d", Tags: []string{"bug"}}}
+	rf := &reconFake{arch: []finding{{Severity: "High", File: "a.go", Line: 5, Description: "wrong layer", Tags: []string{"maintainability"}}},
+		out: func(items []reconciliationItem) (stepResult, error) {
+			ids := []string{idOf(t, items, "architectural review", "a.go", 5), idOf(t, items, "security review", "a.go", 5), idOf(t, items, "code review", "a.go", 5)}
+			return stepResult{Groups: []mergeGroup{{Members: ids, File: "a.go", Line: 5, Description: "Same.", SuggestedComment: "One."}},
+				Unchanged: idsExcept(items, ids...)}, nil
+		}}
+	st := runWorkflow(context.Background(), pullRequest{Repo: "o/r", Number: 1, HeadSHA: "abc"}, reconWorkflow(t, "", code, sec, nil, rf))
+	if st.Status != statusDone || len(st.Groups) != 1 {
+		t.Fatalf("result = %+v", st)
+	}
+	i := slices.IndexFunc(rf.items, func(it reconciliationItem) bool { return it.Step == "architectural review" })
+	if i < 0 || !slices.Equal(rf.items[i].Tags, []string{"maintainability", "architecture"}) {
+		t.Errorf("items = %+v", rf.items)
+	}
+	if g := st.Groups[0]; !slices.Equal(g.Steps, []string{"code review", "security review", "architectural review"}) ||
+		!slices.Equal(g.Tags, []string{"security", "bug", "maintainability", "architecture"}) || g.Severity != "High" {
+		t.Errorf("group = %+v", g)
+	}
+	if st.Recommendation != recHuman {
+		t.Errorf("recommendation = %q; a High architectural finding forces human review", st.Recommendation)
 	}
 }
 
@@ -252,7 +283,7 @@ func TestReconciliationSkippedUnderTwoItems(t *testing.T) {
 	// One finding, and the point decideRisk makes from it is not listed: one item.
 	rf := &reconFake{}
 	st := runWorkflow(context.Background(), pr(1), reconWorkflow(t, "", []finding{{Severity: "High", File: "a.go", Description: "a"}}, nil, nil, rf))
-	if st.Status != statusDone || rf.calls != 0 || len(st.Metrics.Steps) != 3 || st.Groups != nil || st.ReconciliationNote != "" {
+	if st.Status != statusDone || rf.calls != 0 || len(st.Metrics.Steps) != 4 || st.Groups != nil || st.ReconciliationNote != "" {
 		t.Errorf("result %+v, calls %d, steps %d", st, rf.calls, len(st.Metrics.Steps))
 	}
 }

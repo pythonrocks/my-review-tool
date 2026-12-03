@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -58,6 +59,7 @@ type workflow struct {
 	policy                     policyFunc
 	prepare                    prepareFunc
 	codeReview, securityReview step
+	architecturalReview        step
 	riskAssessment             riskStep
 	stepTimeout                time.Duration
 	reconciliation             reconciliationStep // nil: not run
@@ -68,11 +70,15 @@ type workflow struct {
 type agentRunner func(ctx context.Context, agent, input, dir, tmp, step string, areas []string, skillsDir, model string) (stepResult, error)
 
 // agentStep is a review step that runs the agent with the prompt pick selects from the run's policy;
-// name is the filename-safe step name.
-func agentStep(run agentRunner, pick func(effectivePolicy) stepConfig, name, skillsDir string) step {
+// name is the filename-safe step name. docs puts the base branch docs block between the description and the diff.
+func agentStep(run agentRunner, pick func(effectivePolicy) stepConfig, name, skillsDir string, docs bool) step {
 	return func(ctx context.Context, pr pullRequest, ws workspace) (stepResult, error) {
 		sc := pick(ws.Policy)
-		res, err := run(ctx, sc.Agent, agentInput(sc.Prompt, pr, pr.HeadSHA, ws.Description, ws.Diff), ws.Dir, ws.Tmp, name, nil, skillsDir, sc.Model)
+		desc := ws.Description
+		if docs {
+			desc += "\n\n" + strings.TrimRight(ws.BaseDocs, "\n")
+		}
+		res, err := run(ctx, sc.Agent, agentInput(sc.Prompt, pr, pr.HeadSHA, desc, ws.Diff), ws.Dir, ws.Tmp, name, nil, skillsDir, sc.Model)
 		return withStepConfig(res, sc), err
 	}
 }
@@ -111,8 +117,10 @@ func newWorkflow(cfg config, fetch func(ctx context.Context, repo string) (*poli
 		return withStepConfig(res, sc), err
 	}
 	return workflow{pol, ghPrepare,
-		agentStep(run, func(p effectivePolicy) stepConfig { return p.CodeReview }, "code-review", cfg.SkillsDir),
-		agentStep(run, func(p effectivePolicy) stepConfig { return p.SecurityReview }, "security-review", cfg.SkillsDir), risk, stepTimeout, recon}
+		agentStep(run, func(p effectivePolicy) stepConfig { return p.CodeReview }, "code-review", cfg.SkillsDir, false),
+		agentStep(run, func(p effectivePolicy) stepConfig { return p.SecurityReview }, "security-review", cfg.SkillsDir, false),
+		agentStep(run, func(p effectivePolicy) stepConfig { return p.ArchitecturalReview }, "architectural-review", cfg.SkillsDir, true),
+		risk, stepTimeout, recon}
 }
 
 // runTimed runs f with its own timeout and returns the failure reason, if any.
@@ -155,8 +163,8 @@ func runStep(ctx context.Context, name string, s step, pr pullRequest, ws worksp
 	return res, m
 }
 
-// runWorkflow reads the repository policy, prepares the workspace, runs code and security review in parallel on it,
-// then risk assessment with their findings if both succeeded. It returns a failed status with the first
+// runWorkflow reads the repository policy, prepares the workspace, runs code, security and architectural review in
+// parallel on it, then risk assessment with their findings if all three succeeded. It returns a failed status with the first
 // failing step and its reason, or a done status with the findings, the code review's summary and the
 // risk decision. The workspace is removed before it returns.
 func runWorkflow(ctx context.Context, pr pullRequest, w workflow) jobStatus {
@@ -197,17 +205,17 @@ func runWorkflow(ctx context.Context, pr pullRequest, w workflow) jobStatus {
 	}
 	var findings []taggedFinding
 	var summary, failedStep, reason string
-	results := make(chan result, 2)
-	pair := []string{"code review", "security review"}
-	for i, s := range []step{w.codeReview, w.securityReview} {
+	pair := []string{"code review", "security review", "architectural review"}
+	results := make(chan result, len(pair))
+	for i, s := range []step{w.codeReview, w.securityReview, w.architecturalReview} {
 		go func() {
 			res, m := runStep(pairCtx, pair[i], s, pr, ws, w.stepTimeout)
 			results <- result{i, res, m}
 		}()
 	}
-	pairMetrics := make([]stepMetrics, 2) // in pair order, whichever ends first
-	for range 2 {
-		// The sibling of the first failure fails with a cancellation error, which is ignored.
+	pairMetrics := make([]stepMetrics, len(pair)) // in pair order, whichever ends first
+	for range pair {
+		// The siblings of the first failure fail with a cancellation error, which is ignored.
 		r := <-results
 		pairMetrics[r.i] = r.m
 		if r.m.Status != statusDone && failedStep == "" {

@@ -23,7 +23,7 @@ var (
 const reconciliationNote = "Merging related items failed: %s. All items are shown."
 
 // stepOrder is the order of a group's steps.
-var stepOrder = []string{"code review", "security review", "risk assessment"}
+var stepOrder = []string{"code review", "security review", "architectural review", "risk assessment"}
 
 // reconciliationStep is the reconciliation step; it gets the listed items.
 type reconciliationStep func(ctx context.Context, pr pullRequest, ws workspace, items []reconciliationItem) (stepResult, error)

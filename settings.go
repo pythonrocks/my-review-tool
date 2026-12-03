@@ -133,13 +133,14 @@ func (h *configHolder) apply(cfg config) {
 
 // settingsInput is what the Settings page saves. Agent is "claude", "codex" or "" to keep each step's agent.
 type settingsInput struct {
-	Repos                                      []string
-	Agent                                      string
-	CodeReview, SecurityReview, RiskAssessment string // the prompts
-	SkillsDir                                  string // as typed: "" is off, ~ and relative paths are resolved when loading
-	CodeReviewModel, SecurityReviewModel       string // "": the agent's default
-	RiskAssessmentModel                        string
-	Reconciliation, ReconciliationModel        string // the reconciliation step's prompt and model
+	Repos                                         []string
+	Agent                                         string
+	CodeReview, SecurityReview, RiskAssessment    string // the prompts
+	SkillsDir                                     string // as typed: "" is off, ~ and relative paths are resolved when loading
+	CodeReviewModel, SecurityReviewModel          string // "": the agent's default
+	RiskAssessmentModel                           string
+	Reconciliation, ReconciliationModel           string // the reconciliation step's prompt and model
+	ArchitecturalReview, ArchitecturalReviewModel string // the architectural review step's prompt and model
 }
 
 // fieldError is a save error about one form field ("skills_dir" or "model_<step>"), shown next to that field.
@@ -195,6 +196,8 @@ func (h *configHolder) save(ctx context.Context, in settingsInput) (config, erro
 	}{
 		{key: "code_review", file: "code-review", text: in.CodeReview, builtin: codeReviewPrompt, model: in.CodeReviewModel, cur: cur.Steps.CodeReview},
 		{key: "security_review", file: "security-review", text: in.SecurityReview, builtin: securityReviewPrompt, model: in.SecurityReviewModel, cur: cur.Steps.SecurityReview},
+		{key: "architectural_review", file: "architectural-review", text: in.ArchitecturalReview, builtin: architecturalReviewPrompt, model: in.ArchitecturalReviewModel,
+			cur: cur.Steps.ArchitecturalReview},
 		{key: "risk_assessment", file: "risk-assessment", text: in.RiskAssessment, builtin: riskPrompt, model: in.RiskAssessmentModel, cur: cur.Steps.RiskAssessment},
 		{key: "reconciliation", file: "reconciliation", text: in.Reconciliation, builtin: reconciliationPrompt, model: in.ReconciliationModel, cur: cur.Steps.Reconciliation},
 	}

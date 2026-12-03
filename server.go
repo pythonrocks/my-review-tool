@@ -154,13 +154,14 @@ func pathEscape(file string) string {
 var severityRank = map[string]int{"Critical": 0, "High": 1, "Medium": 2, "Low": 3}
 
 // findingTags is the fixed set of finding kinds, in display order; the schemas and prompts mirror it.
-var findingTags = []string{"security", "bug", "performance", "code-smell", "maintainability", "test", "docs"}
+var findingTags = []string{"security", "bug", "performance", "code-smell", "maintainability", "test", "docs", "architecture"}
 
-// normTags keeps the known tags, once each, in findingTags order; a security review finding always gets security.
+// normTags keeps the known tags, once each, in findingTags order; a security review finding always gets security,
+// an architectural review finding architecture.
 func normTags(step string, tags []string) []string {
 	var out []string
 	for _, t := range findingTags {
-		if slices.Contains(tags, t) || (t == "security" && step == "security review") {
+		if slices.Contains(tags, t) || (t == "security" && step == "security review") || (t == "architecture" && step == "architectural review") {
 			out = append(out, t)
 		}
 	}
