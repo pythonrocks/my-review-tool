@@ -579,3 +579,83 @@ func TestDiffThreadAnchor(t *testing.T) {
 		t.Error("unknown thread opened a details")
 	}
 }
+
+func TestGeneralReply(t *testing.T) {
+	h, q, _, _ := threadsSetup(t)
+	reply := func(nr, text string) (int, string) {
+		return send(h, http.MethodPost, "/pr/a/b/"+nr+"/conversation/reply", url.Values{"text": {text}})
+	}
+	_, page := send(h, http.MethodGet, "/pr/a/b/3?view=conversations", nil)
+	mustContain(t, page, `<summary class="btn btn-sm btn-quiet">Reply</summary>`, `hx-post="/pr/a/b/3/conversation/reply"`, `aria-label="Reply to the conversation"`, "Add reply to review</button>")
+	rev := q.pending.get("a/b#3").Rev
+	code, body := reply("3", `<script>x</script> hi`)
+	if code != http.StatusOK || q.pending.get("a/b#3").Rev != rev+1 || q.pending.get("a/b#3").GeneralReply != `<script>x</script> hi` {
+		t.Fatalf("add = %d, %+v:\n%s", code, q.pending.get("a/b#3"), body)
+	}
+	mustContain(t, body, `<strong>Your reply</strong><span class="state state-draft">Pending</span></div><div class="comment-body">&lt;script&gt;x&lt;/script&gt; hi</div>`,
+		`<summary class="btn btn-sm btn-quiet">Edit reply</summary>`, `<button id="submit-count" hx-swap-oob="true">Submit review (1)</button>`, noError)
+	if strings.Contains(body, "<script>") {
+		t.Error("reply unescaped")
+	}
+	if code, _ := reply("3", `<script>x</script> hi`); code != http.StatusOK || q.pending.get("a/b#3").Rev != rev+1 {
+		t.Errorf("unchanged = %d, rev %d", code, q.pending.get("a/b#3").Rev)
+	}
+	if code, _ := reply("3", "edited"); code != http.StatusOK || q.pending.get("a/b#3").GeneralReply != "edited" {
+		t.Errorf("edit = %d, %+v", code, q.pending.get("a/b#3"))
+	}
+	mustContain(t, pageOf(t, h), "Submit review (1)")
+	_, dlg := send(h, http.MethodGet, "/pr/a/b/3/review/summary?event=COMMENT", nil)
+	mustContain(t, dlg, `<span class="mono" title="Conversation">Conversation</span><span class="snip">edited</span>`, "Comments to post (1)", ">Post 1 comment</button>")
+	if code, body := reply("3", strings.Repeat("x", maxCommentLen+1)); code != http.StatusBadRequest || !strings.Contains(body, "over 65536") || !strings.Contains(body, "<details class=\"reply\" open>") {
+		t.Errorf("too long = %d", code)
+	}
+	if code, _ := reply("9", "x"); code != http.StatusNotFound {
+		t.Errorf("unknown PR = %d", code)
+	}
+	if p := q.pending.get("a/b#3"); p.GeneralReply != "edited" {
+		t.Errorf("refused replies changed it: %+v", p)
+	}
+	if code, body := reply("3", " \n "); code != http.StatusOK || q.pending.get("a/b#3").GeneralReply != "" || !strings.Contains(body, "Submit review (0)") {
+		t.Errorf("delete = %d, %+v", code, q.pending.get("a/b#3"))
+	}
+}
+
+func TestSubmitGeneralReply(t *testing.T) {
+	h, q, _, fs := threadsSetup(t)
+	send(h, http.MethodPost, "/pr/a/b/3/conversation/reply", url.Values{"text": {"general"}})
+	// only the reply: not an empty review
+	code, msg, redirect := postReview(h, reviewForm(q, "REQUEST_CHANGES"))
+	if code != http.StatusOK || redirect != "/pr/a/b/3?submitted=REQUEST_CHANGES&n=1" || fs.calls[0].Body != "general" {
+		t.Fatalf("submit = %d %q %q, %+v", code, msg, redirect, fs.calls)
+	}
+	if p := q.pending.get("a/b#3"); p.GeneralReply != "" {
+		t.Errorf("reply left after submit: %+v", p)
+	}
+	// with a summary and a thread reply: summary first, in the body of the review that carries the replies
+	send(h, http.MethodPost, "/pr/a/b/3/conversation/reply", url.Values{"text": {"general"}})
+	send(h, http.MethodPost, "/pr/a/b/3/threads/T1/replies", url.Values{"text": {"re"}})
+	code, msg, redirect = postReview(h, reviewForm(q, "COMMENT", "body", "sum"))
+	if rv := fs.calls[1]; code != http.StatusOK || redirect != "/pr/a/b/3?submitted=COMMENT&n=2" || rv.Body != "sum\n\ngeneral" || len(rv.Replies) != 1 {
+		t.Fatalf("submit = %d %q %q, %+v", code, msg, redirect, fs.calls[1])
+	}
+	// edited during the submit: stays
+	send(h, http.MethodPost, "/pr/a/b/3/conversation/reply", url.Values{"text": {"first"}})
+	fs.fn = func(context.Context) (string, error) {
+		q.pending.update("a/b#3", func(p *pendingPR) error { p.GeneralReply = "second"; return nil })
+		return reviewURL, nil
+	}
+	if code, msg, _ := postReview(h, reviewForm(q, "COMMENT")); code != http.StatusOK || fs.calls[2].Body != "first" || q.pending.get("a/b#3").GeneralReply != "second" {
+		t.Errorf("edited during submit = %d %q, %+v", code, msg, q.pending.get("a/b#3"))
+	}
+	// timeout: stays, rev grows
+	reviewTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { reviewTimeout = ghTimeout })
+	fs.fn = func(ctx context.Context) (string, error) { <-ctx.Done(); return "", ctx.Err() }
+	rev := q.pending.get("a/b#3").Rev
+	if code, msg, _ := postReview(h, reviewForm(q, "COMMENT")); code != http.StatusBadGateway || !strings.Contains(msg, "may have been posted") {
+		t.Fatalf("timeout = %d %q", code, msg)
+	}
+	if p := q.pending.get("a/b#3"); p.GeneralReply != "second" || p.Rev != rev+1 {
+		t.Errorf("after timeout: %+v", p)
+	}
+}

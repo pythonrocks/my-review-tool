@@ -287,6 +287,16 @@ type conversationsView struct {
 	Comments []prComment
 	More     int
 	Placed   bool
+	Reply    generalReplyView
+}
+
+// generalReplyView is the reply box of the Conversations tab's Conversation section for PR Repo#Number.
+type generalReplyView struct {
+	Repo   string
+	Number int
+	Reply  string // the pending general reply; "" for none
+	Text   string // the editor's text: the reply's, or a refused POST's
+	Error  string
 }
 
 // threadsPlaced reports whether threads go on the rows and lines of st: their lines are of the reviewed commit.
@@ -1337,6 +1347,12 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 				d.Comments = append(d.Comments, c)
 			}
 		}
+		if pend.GeneralReply != "" {
+			c := newDialogComment(pendingDraft{Text: pend.GeneralReply})
+			c.At = "Conversation"
+			d.Comments = append(d.Comments, c)
+			sent++
+		}
 		d.Label = submitLabel(d.Event, sent)
 		return d
 	}
@@ -1436,7 +1452,8 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		}
 		d.View = pageView(r.URL.Query().Get("view"))
 		if d.View == "conversations" {
-			d.Conversations = conversationsView{Comments: tl.Comments, More: tl.More, Placed: placed}
+			d.Conversations = conversationsView{Comments: tl.Comments, More: tl.More, Placed: placed,
+				Reply: generalReplyView{Repo: pr.Repo, Number: pr.Number, Reply: pend.GeneralReply, Text: pend.GeneralReply}}
 			for _, resolved := range []bool{false, true} {
 				for _, t := range tl.Threads {
 					if t.Resolved == resolved {
@@ -1465,7 +1482,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		}
 		if known && st.Status == statusDone {
 			d.CheckedN, d.InReview = pendingCounts(slices.Concat(d.Items, d.Comments))
-			d.InReview += len(pend.Replies)
+			d.InReview += pend.replyCount()
 			d.Counts = verdictCounts(st.Findings, len(listedItems(newReport(pr.Repo, pr.Number, st), st))-len(st.Findings)) // the original items, before merging
 			d.Reasons = verdictReasons(st.Rationale)
 			sum := strings.TrimSpace(st.Summary)
@@ -1683,7 +1700,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		d := detailsData{Items: checkItems(rep, st, p), Comments: commentItems(rep, p, st.HeadSHA)}
 		all := slices.Concat(d.Items, d.Comments)
 		d.CheckedN, d.InReview = pendingCounts(all)
-		d.InReview += len(p.Replies)
+		d.InReview += p.replyCount()
 		if i := slices.IndexFunc(all, func(x checkItem) bool { return x.ID == it.ID }); i >= 0 {
 			return all[i], d
 		}
@@ -1958,7 +1975,8 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 				}
 			}
 		}
-		if event != "APPROVE" && len(drafts)+len(replies) == 0 && strings.TrimSpace(body) == "" {
+		general := pend.GeneralReply // the reply to the conversation, sent in the review body after the summary
+		if event != "APPROVE" && len(drafts)+len(replies) == 0 && strings.TrimSpace(body) == "" && general == "" {
 			if len(discarded) > 0 { // replies that can never be sent go now, or they would keep this review from being empty
 				p, err := q.pending.update(key, func(p *pendingPR) error {
 					p.Replies = slices.DeleteFunc(p.Replies, func(x pendingReply) bool { return slices.Contains(discarded, x.Thread) })
@@ -1973,7 +1991,11 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			fail(http.StatusConflict, "Add a comment or a summary to "+verb[event])
 			return
 		}
-		rv := newReview(commit, event, body, drafts)
+		sentReplies, sentBody := len(replies), body
+		if general != "" {
+			sentReplies, sentBody = sentReplies+1, joinBody(body, general)
+		}
+		rv := newReview(commit, event, sentBody, drafts)
 		rv.Replies = replies
 		// The call outlives a closed tab so its outcome is always recorded.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), reviewTimeout)
@@ -1985,7 +2007,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			return
 		}
 		if q.recordReview != nil {
-			rr := newReviewRecord(pr, commit, event, st, known, pend, items, drafts, len(replies))
+			rr := newReviewRecord(pr, commit, event, st, known, pend, items, drafts, sentReplies)
 			rr.SubmittedAt, rr.Uncertain = time.Now().UTC(), timedOut
 			q.recordReview(rr)
 		}
@@ -2003,6 +2025,9 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 				p.Replies = slices.DeleteFunc(p.Replies, func(x pendingReply) bool {
 					return slices.Contains(discarded, x.Thread) || slices.Contains(replies, threadReply{x.Thread, x.Text})
 				})
+				if p.GeneralReply == general {
+					p.GeneralReply = ""
+				}
 			}
 			return nil
 		})
@@ -2016,7 +2041,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			fail(http.StatusInternalServerError, "the review was posted ("+u+") but saving the drafts failed: "+serr.Error())
 		default:
 			p.markReviewed(pr.Repo, pr.Number, p.snapshot().Login, commit, reviewStates[event])
-			w.Header().Set("HX-Redirect", fmt.Sprintf("/pr/%s/%d?submitted=%s&n=%d", pr.Repo, pr.Number, event, len(drafts)+len(replies)))
+			w.Header().Set("HX-Redirect", fmt.Sprintf("/pr/%s/%d?submitted=%s&n=%d", pr.Repo, pr.Number, event, len(drafts)+sentReplies))
 			w.WriteHeader(http.StatusOK)
 		}
 	})
@@ -2176,7 +2201,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		rep, pend := newReport(pr.Repo, pr.Number, st), q.pending.get(key)
 		d := detailsData{Items: checkItems(rep, st, pend), Comments: commentItems(rep, pend, st.HeadSHA)}
 		_, d.InReview = pendingCounts(slices.Concat(d.Items, d.Comments))
-		d.InReview += len(pend.Replies)
+		d.InReview += pend.replyCount()
 		lookup, _ := lookupItem(rep, st, pend, id)
 		writeHTML(w, http.StatusOK, "comment-added", struct {
 			Item    checkItem
@@ -2250,7 +2275,53 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			Thread  threadView
 			Details detailsData
 			Error   string
-		}{v, detailsData{InReview: len(drafts) + len(pend.Replies)}, ""})
+		}{v, detailsData{InReview: len(drafts) + pend.replyCount()}, ""})
+	})
+	// POST …/conversation/reply saves your reply to the PR's conversation in the pending review (empty text deletes
+	// it); it is sent as part of the submitted review's body. It belongs to the PR, not to a result: no stale check.
+	mux.HandleFunc("POST /pr/{owner}/{name}/{number}/conversation/reply", func(w http.ResponseWriter, r *http.Request) {
+		pr, ok := pathPR(r)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		text := r.PostFormValue("text")
+		var err error
+		if utf8.RuneCountInString(text) > maxCommentLen {
+			err = &statusError{http.StatusBadRequest, fmt.Sprintf("reply text is over %d characters", maxCommentLen)}
+		} else {
+			saved := text
+			if strings.TrimSpace(saved) == "" {
+				saved = ""
+			}
+			_, err = q.pending.update(prKey(pr), func(p *pendingPR) error {
+				if p.GeneralReply == saved {
+					return errUnchanged
+				}
+				p.GeneralReply = saved
+				return nil
+			})
+		}
+		code, msg := http.StatusOK, ""
+		var se *statusError
+		switch {
+		case errors.Is(err, errUnchanged):
+		case errors.As(err, &se):
+			code, msg = se.code, se.msg
+		case err != nil:
+			fmt.Fprintln(os.Stderr, err)
+			code, msg = http.StatusInternalServerError, err.Error()
+		}
+		_, _, pend, _, _, drafts := reviewState(pr)
+		v := generalReplyView{Repo: pr.Repo, Number: pr.Number, Reply: pend.GeneralReply, Text: pend.GeneralReply}
+		if msg != "" {
+			v.Error, v.Text = msg, text // the editor keeps what was typed
+		}
+		writeHTML(w, code, "conversation-reply-saved", struct {
+			Reply   generalReplyView
+			Details detailsData
+			Error   string
+		}{v, detailsData{InReview: len(drafts) + pend.replyCount()}, ""})
 	})
 	// POST …/threads/{id}/resolve resolves (resolved=1) or unresolves (0) a thread on GitHub right away.
 	mux.HandleFunc("POST /pr/{owner}/{name}/{number}/threads/{id}/resolve", func(w http.ResponseWriter, r *http.Request) {
