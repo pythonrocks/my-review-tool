@@ -24,6 +24,7 @@ type config struct {
 		ArchitecturalReview stepConfig `json:"architectural_review"`
 		RiskAssessment      stepConfig `json:"risk_assessment"`
 		Reconciliation      stepConfig `json:"reconciliation"`
+		Chat                chatConfig `json:"chat"`
 	} `json:"steps"`
 	Skip []skipRule `json:"skip"`
 	// SkillsDir is the folder of skills the Claude agent may use, an absolute path after parseConfig; "" is off.
@@ -68,6 +69,13 @@ type stepConfig struct {
 	Prompt     string `json:"-"`     // the prompt text: the embedded default or the content of PromptFile
 }
 
+// chatConfig is steps.chat: only the prompt; the chat uses the agent and model of the review it is about.
+type chatConfig struct {
+	PromptFile   string           `json:"prompt_file"`
+	Agent, Model *json.RawMessage // refused when present
+	Prompt       string           `json:"-"` // the embedded default or the content of PromptFile
+}
+
 // duration is a time.Duration read from a Go duration string such as "5m".
 type duration struct{ time.Duration }
 
@@ -101,6 +109,7 @@ func defaultConfig() config {
 	cfg.Steps.ArchitecturalReview = stepConfig{Agent: "claude", Prompt: architecturalReviewPrompt}
 	cfg.Steps.RiskAssessment = stepConfig{Agent: "claude", Prompt: riskPrompt}
 	cfg.Steps.Reconciliation = stepConfig{Agent: "claude", Prompt: reconciliationPrompt}
+	cfg.Steps.Chat = chatConfig{Prompt: chatPrompt}
 	return cfg
 }
 
@@ -109,6 +118,21 @@ func parseConfig(path string, data []byte, readPrompt func(rel string) ([]byte, 
 	cfg := defaultConfig()
 	cfg.Steps.ArchitecturalReview.Agent, cfg.Steps.Reconciliation.Agent = "", "" // set below when the file leaves them out
 	var err error
+	// loadPrompt sets *prompt to the content of steps.<name>.prompt_file, when set.
+	loadPrompt := func(name, file string, prompt *string) error {
+		if file == "" {
+			return nil
+		}
+		b, err := readPrompt(file)
+		if err == nil && strings.TrimSpace(string(b)) == "" {
+			err = fmt.Errorf("%s is empty", file)
+		}
+		if err != nil {
+			return fmt.Errorf("config %s: steps.%s.prompt_file: %w", path, name, err)
+		}
+		*prompt = string(b)
+		return nil
+	}
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		cfg.Steps.ArchitecturalReview.Agent, cfg.Steps.Reconciliation.Agent = "claude", "claude"
 		return cfg, fmt.Errorf("config %s: %w", path, err)
@@ -166,17 +190,14 @@ func parseConfig(path string, data []byte, readPrompt func(rel string) ([]byte, 
 		if err := checkModel(sc.Model); err != nil {
 			return cfg, fmt.Errorf("config %s: steps.%s.model %w", path, name, err)
 		}
-		if sc.PromptFile == "" {
-			continue
+		if err := loadPrompt(name, sc.PromptFile, &sc.Prompt); err != nil {
+			return cfg, err
 		}
-		prompt, err := readPrompt(sc.PromptFile)
-		if err == nil && strings.TrimSpace(string(prompt)) == "" {
-			err = fmt.Errorf("%s is empty", sc.PromptFile)
-		}
-		if err != nil {
-			return cfg, fmt.Errorf("config %s: steps.%s.prompt_file: %w", path, name, err)
-		}
-		sc.Prompt = string(prompt)
+	}
+	if c := &cfg.Steps.Chat; c.Agent != nil || c.Model != nil {
+		return cfg, fmt.Errorf("config %s: steps.chat takes only prompt_file", path)
+	} else if err := loadPrompt("chat", c.PromptFile, &c.Prompt); err != nil {
+		return cfg, err
 	}
 	cfg.skillsDirRaw = cfg.SkillsDir
 	if cfg.SkillsDir != "" {

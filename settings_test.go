@@ -49,7 +49,8 @@ func unchanged(cfg config) settingsInput {
 		SecurityReview: cfg.Steps.SecurityReview.Prompt, RiskAssessment: cfg.Steps.RiskAssessment.Prompt, SkillsDir: cfg.skillsDirRaw,
 		CodeReviewModel: cfg.Steps.CodeReview.Model, SecurityReviewModel: cfg.Steps.SecurityReview.Model, RiskAssessmentModel: cfg.Steps.RiskAssessment.Model,
 		Reconciliation: cfg.Steps.Reconciliation.Prompt, ReconciliationModel: cfg.Steps.Reconciliation.Model,
-		ArchitecturalReview: cfg.Steps.ArchitecturalReview.Prompt, ArchitecturalReviewModel: cfg.Steps.ArchitecturalReview.Model}
+		ArchitecturalReview: cfg.Steps.ArchitecturalReview.Prompt, ArchitecturalReviewModel: cfg.Steps.ArchitecturalReview.Model,
+		Chat: cfg.Steps.Chat.Prompt}
 }
 
 func decodeJSON(t *testing.T, b []byte) any {
@@ -97,6 +98,7 @@ const handEdited = `{
         "architectural_review": {"agent": "claude", "prompt_file": "", "model": ""},
         "risk_assessment": {"agent": "claude", "prompt_file": "", "model": ""},
         "reconciliation": {"agent": "claude", "prompt_file": "", "model": ""},
+        "chat": {"prompt_file": ""},
         "future_step": {"agent": "claude"}
     }
 }`
@@ -172,6 +174,31 @@ func TestSavePromptRules(t *testing.T) {
 		t.Errorf("returned prompts = %q, %q, %q", cfg.Steps.CodeReview.Prompt, cfg.Steps.SecurityReview.Prompt, cfg.Steps.RiskAssessment.Prompt)
 	}
 	assertNoTemps(t, dir)
+}
+
+func TestSaveChatPrompt(t *testing.T) {
+	path := writeConfig(t, `{"steps": {"chat": {"prompt_file": ""}}}`)
+	dir := filepath.Dir(path)
+	h, _ := holderFor(t, path)
+	in := unchanged(h.get())
+	in.Agent, in.Chat = "codex", "edited chat"
+	cfg, err := h.save(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved struct{ Steps map[string]map[string]any }
+	json.Unmarshal([]byte(readFile(t, path)), &saved)
+	if got := saved.Steps["chat"]; !reflect.DeepEqual(got, map[string]any{"prompt_file": "prompts/chat.md"}) {
+		t.Errorf("steps.chat = %v, want only prompt_file", got)
+	}
+	if got := readFile(t, filepath.Join(dir, "prompts", "chat.md")); got != "edited chat" || cfg.Steps.Chat.Prompt != got {
+		t.Errorf("chat prompt file %q, config %q", got, cfg.Steps.Chat.Prompt)
+	}
+	in = unchanged(cfg)
+	in.Chat = " \n"
+	if _, err := h.save(context.Background(), in); err == nil || err.Error() != "chat prompt is blank" {
+		t.Errorf("blank chat prompt: err = %v", err)
+	}
 }
 
 func TestSaveRefusesBadInputAndWritesNothing(t *testing.T) {

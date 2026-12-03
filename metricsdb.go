@@ -60,6 +60,15 @@ CREATE TABLE review_step_counts (
   PRIMARY KEY (submission_id, step)
 ) STRICT;`,
 	`ALTER TABLE ai_steps ADD COLUMN requested_model TEXT;`,
+	`CREATE TABLE ai_chat_answers (
+  chat_id TEXT NOT NULL, seq INTEGER NOT NULL, repo TEXT NOT NULL, number INTEGER NOT NULL,
+  head_sha TEXT NOT NULL, run_id TEXT, agent TEXT NOT NULL, requested_model TEXT, prompt_sha TEXT,
+  started_at TEXT NOT NULL, finished_at TEXT NOT NULL, wall_ms INTEGER NOT NULL,
+  api_ms INTEGER, turns INTEGER, input_tokens INTEGER, output_tokens INTEGER,
+  cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost_usd REAL,
+  status TEXT NOT NULL CHECK (status IN ('done','failed','cancelled')),
+  error_kind TEXT CHECK (error_kind IN ('timeout','cancelled','not_found','exit','agent_error','bad_output','other')),
+  app_version TEXT NOT NULL, PRIMARY KEY (chat_id, seq)) STRICT;`,
 }
 
 // runRecord is one finished or dropped workflow run. Outcome is done, failed or cancelled (dropped).
@@ -88,10 +97,23 @@ type stepCount struct {
 	Suggested, Accepted, Modified int
 }
 
+// chatRecord is one chat question that started: counts and usage only, no question or answer text.
+type chatRecord struct {
+	ChatID                string
+	Seq                   int
+	Repo                  string
+	Number                int
+	HeadSHA, RunID, Agent string // HeadSHA and RunID: the reviewed commit and run; RunID "": none
+	Model, PromptSHA      string // "": none
+	StartedAt, FinishedAt time.Time
+	Usage                 *agentUsage // nil: no report
+	Status, ErrorKind     string
+}
+
 // metricsDB is the permanent run history in <data dir>/metrics.db. A nil *metricsDB is disabled.
 type metricsDB struct {
 	db   *sql.DB
-	ch   chan any      // runRecord or reviewRecord
+	ch   chan any      // runRecord, reviewRecord or chatRecord
 	done chan struct{} // closed when the writer has drained ch
 
 	mu     sync.Mutex // guards closed and sends on ch
@@ -166,6 +188,11 @@ func (m *metricsDB) record(r runRecord) { m.send(r, "run "+r.Status.Metrics.RunI
 // recordReview queues r like record does.
 func (m *metricsDB) recordReview(r reviewRecord) { m.send(r, reviewName(r)) }
 
+// recordChat queues r like record does.
+func (m *metricsDB) recordChat(r chatRecord) { m.send(r, chatName(r)) }
+
+func chatName(r chatRecord) string { return fmt.Sprintf("chat %s answer %d", r.ChatID, r.Seq) }
+
 func reviewName(r reviewRecord) string { return fmt.Sprintf("review %s#%d", r.Repo, r.Number) }
 
 func (m *metricsDB) send(v any, name string) {
@@ -197,6 +224,10 @@ func (m *metricsDB) write() {
 		case reviewRecord:
 			if err := m.insertReview(r); err != nil {
 				fmt.Fprintf(os.Stderr, "metrics.db: %s not recorded: %v\n", reviewName(r), err)
+			}
+		case chatRecord:
+			if err := m.insertChat(r); err != nil {
+				fmt.Fprintf(os.Stderr, "metrics.db: %s not recorded: %v\n", chatName(r), err)
 			}
 		}
 	}
@@ -303,6 +334,20 @@ func (m *metricsDB) insertReview(r reviewRecord) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// insertChat writes r's ai_chat_answers row.
+func (m *metricsDB) insertChat(r chatRecord) error {
+	var apiMs, turns, in, out, cr, cw any
+	var cost *float64
+	if u := r.Usage; u != nil {
+		apiMs, turns, in, out, cr, cw, cost = u.APIMs, u.Turns, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.CostUSD
+	}
+	_, err := m.db.Exec(`INSERT INTO ai_chat_answers VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		r.ChatID, r.Seq, r.Repo, r.Number, r.HeadSHA, nullStr(r.RunID), r.Agent, nullStr(r.Model), nullStr(r.PromptSHA),
+		dbTime(r.StartedAt), dbTime(r.FinishedAt), r.FinishedAt.Sub(r.StartedAt).Milliseconds(),
+		apiMs, turns, in, out, cr, cw, cost, r.Status, nullStr(r.ErrorKind), version)
+	return err
 }
 
 func dbTime(t time.Time) string { return t.UTC().Format(time.RFC3339) }

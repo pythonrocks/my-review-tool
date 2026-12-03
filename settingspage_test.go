@@ -42,6 +42,7 @@ func TestSettingsPageShowsHandEditedConfig(t *testing.T) {
 		"Code review uses codex, Security review uses claude, Architectural review uses claude, Risk assessment uses claude",
 		"my &lt;review&gt; prompt", html.EscapeString(securityReviewPrompt)[:200], `name="prompt_risk_assessment"`,
 		`name="prompt_reconciliation"`, `hx-get="/settings/prompt-default?step=reconciliation"`, html.EscapeString(reconciliationPrompt)[:200],
+		`id="tab-chat"`, `name="prompt_chat"`, `hx-get="/settings/prompt-default?step=chat"`, html.EscapeString(chatPrompt)[:200],
 		`hx-get="/settings/status/gh" hx-trigger="load"`, `<h2 id="repos-h" tabindex="-1">`, `hx-get="/settings/status/codex" hx-trigger="load"`,
 		`hx-get="/settings/prompt-default?step=code_review"`, `<button id="save">Save</button>`, "need a restart")
 	// Mixed agents: each model field's placeholder and suggestions follow its own step's agent.
@@ -56,6 +57,9 @@ func TestSettingsPageShowsHandEditedConfig(t *testing.T) {
 		`<label class="label" for="skills-dir">Skills folder</label>`, `id="skills-dir" name="skills_dir" value="."`, `<p id="skills-dir-error" class="field-error"></p>`)
 	if strings.Contains(body, `aria-invalid`) {
 		t.Error("a field is marked invalid without an error")
+	}
+	if strings.Contains(body, `model-chat`) || strings.Contains(body, "Chat uses") {
+		t.Error("chat has a model field or is part of the agent choice")
 	}
 	if strings.Contains(body, `" checked>`) {
 		t.Error("an agent is preselected although the steps are mixed")
@@ -237,7 +241,8 @@ func settingsForm(cfg config, agent string, repos ...string) url.Values {
 		"model_code_review": {cfg.Steps.CodeReview.Model}, "model_security_review": {cfg.Steps.SecurityReview.Model},
 		"model_risk_assessment": {cfg.Steps.RiskAssessment.Model},
 		"prompt_reconciliation": {cfg.Steps.Reconciliation.Prompt}, "model_reconciliation": {cfg.Steps.Reconciliation.Model},
-		"prompt_architectural_review": {cfg.Steps.ArchitecturalReview.Prompt}, "model_architectural_review": {cfg.Steps.ArchitecturalReview.Model}}
+		"prompt_architectural_review": {cfg.Steps.ArchitecturalReview.Prompt}, "model_architectural_review": {cfg.Steps.ArchitecturalReview.Model},
+		"prompt_chat": {cfg.Steps.Chat.Prompt}}
 	return v
 }
 
