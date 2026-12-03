@@ -51,9 +51,31 @@ type savedResult struct {
 	ReconciliationNote string       `json:"reconciliation_note,omitempty"`
 	// The latest run's metrics; absent in files saved before metrics existed.
 	Metrics *reviewMetrics `json:"metrics,omitempty"`
+	// Earlier items the reconciliation step found resolved; absent in files saved before it existed.
+	Resolved []earlierItem `json:"resolved,omitempty"`
 }
 
-// openStore creates dir and its pending subdirectory if needed, refuses a group/other-accessible one and removes leftover temp files.
+// earlierItem is a "What to check" row of an earlier result, kept to compare the next review with.
+type earlierItem struct {
+	ID       string `json:"id"`     // the row id in its own result
+	Commit   string `json:"commit"` // the head SHA of the result it was last found in
+	Step     string `json:"step"`   // a group's steps joined with ", "
+	Severity string `json:"severity"`
+	File     string `json:"file"`
+	Line     int    `json:"line"`
+	Title    string `json:"title"`
+	Text     string `json:"text"`
+}
+
+// earlierSnapshot is the earlier items file of a PR: the last done result of an older commit, plus its resolved items.
+type earlierSnapshot struct {
+	Repo    string        `json:"repo"`
+	Number  int           `json:"number"`
+	HeadSHA string        `json:"head_sha"`
+	Items   []earlierItem `json:"items"`
+}
+
+// openStore creates dir and its pending and earlier subdirectories if needed, refuses a group/other-accessible one and removes leftover temp files.
 func openStore(dir string) (resultStore, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return resultStore{}, fmt.Errorf("data dir %s: %w", dir, err)
@@ -65,8 +87,10 @@ func openStore(dir string) (resultStore, error) {
 	if perm := fi.Mode().Perm(); perm&0077 != 0 {
 		return resultStore{}, fmt.Errorf("data dir %s: must not be accessible by group or others (mode %04o); run chmod 700 %s", dir, perm, dir)
 	}
-	if err := os.MkdirAll(filepath.Join(dir, "pending"), 0700); err != nil {
-		return resultStore{}, fmt.Errorf("data dir %s: %w", dir, err)
+	for _, sub := range []string{"pending", "earlier"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0700); err != nil {
+			return resultStore{}, fmt.Errorf("data dir %s: %w", dir, err)
+		}
 	}
 	tmps, _ := filepath.Glob(filepath.Join(dir, "*.tmp")) // only fails on a bad pattern
 	for _, f := range tmps {
@@ -88,7 +112,7 @@ func (s resultStore) save(pr pullRequest, st jobStatus) {
 		Risk: st.Risk, Recommendation: st.Recommendation, Rationale: append([]string{}, st.Rationale...),
 		Points: append([]pointOfInterest{}, st.Points...), FinishedAt: time.Now().UTC().Format(time.RFC3339),
 		Threshold: st.Threshold, ThresholdSource: st.ThresholdSource, SensitiveAreas: append([]string{}, st.SensitiveAreas...),
-		SensitiveAreasSource: st.AreasSource, Groups: st.Groups, ReconciliationNote: st.ReconciliationNote, Metrics: st.Metrics}
+		SensitiveAreasSource: st.AreasSource, Groups: st.Groups, ReconciliationNote: st.ReconciliationNote, Metrics: st.Metrics, Resolved: st.Resolved}
 	for _, f := range st.Findings {
 		r.Findings = append(r.Findings, savedFinding{Step: f.Step, Severity: f.Severity, File: f.File, Line: f.Line, Description: f.Description,
 			Title: f.Title, SuggestedComment: f.SuggestedComment, Tags: f.Tags, PostedURL: f.PostedURL})
@@ -160,7 +184,7 @@ func (s resultStore) load(pr pullRequest) (jobStatus, bool) {
 	if r.Status == statusDone {
 		st.riskDecision = riskDecision{Recommendation: r.Recommendation, Risk: r.Risk, Rationale: r.Rationale, Points: r.Points}
 		st.Threshold, st.ThresholdSource, st.SensitiveAreas, st.AreasSource = r.Threshold, r.ThresholdSource, r.SensitiveAreas, r.SensitiveAreasSource
-		st.Groups, st.ReconciliationNote = r.Groups, r.ReconciliationNote
+		st.Groups, st.ReconciliationNote, st.Resolved = r.Groups, r.ReconciliationNote, r.Resolved
 	}
 	for _, f := range r.Findings {
 		st.Findings = append(st.Findings, taggedFinding{f.Step, finding{Severity: f.Severity, File: f.File, Line: f.Line, Description: f.Description,
@@ -193,4 +217,39 @@ func (s resultStore) prune(repo string, open map[string]bool) {
 			s.remove(key)
 		}
 	}
+}
+
+// earlierStore is the earlier/ subdirectory; its files are named like results, so prune works on it.
+func (s resultStore) earlierStore() resultStore {
+	return resultStore{dir: filepath.Join(s.dir, "earlier")}
+}
+
+// saveEarlier writes the PR's earlier items snapshot atomically; errors are logged, never returned.
+func (s resultStore) saveEarlier(pr pullRequest, snap earlierSnapshot) {
+	name := s.earlierStore().file(prKey(pr))
+	if err := s.write(name, snap); err != nil {
+		fmt.Fprintln(os.Stderr, "saving earlier items", name+":", err)
+	}
+}
+
+// loadEarlier returns the items of the PR's snapshot unless it is missing, corrupt (logged), for another PR,
+// or of the commit head itself.
+func (s resultStore) loadEarlier(pr pullRequest, head string) []earlierItem {
+	name := s.earlierStore().file(prKey(pr))
+	data, err := os.ReadFile(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	var snap earlierSnapshot
+	if err == nil {
+		err = json.Unmarshal(data, &snap)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ignoring earlier items", name+":", err)
+		return nil
+	}
+	if snap.Repo != pr.Repo || snap.Number != pr.Number || snap.HeadSHA == head {
+		return nil
+	}
+	return snap.Items
 }

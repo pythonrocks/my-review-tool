@@ -45,6 +45,7 @@ func reconWorkflow(t *testing.T, policyText string, code, sec []finding, points 
 		rf.agent, rf.input, rf.model = agent, input, model
 		_, list, _ := strings.Cut(input, "\n## Items\n")
 		_, list, _ = strings.Cut(list, "\n")
+		list, _, _ = strings.Cut(list, "\n") // the earlier items may follow
 		if err := json.Unmarshal([]byte(list), &rf.items); err != nil {
 			t.Fatalf("items %q: %v", list, err)
 		}
@@ -95,7 +96,7 @@ func TestReconciliationGroupsTwoSteps(t *testing.T) {
 		return stepResult{Usage: usage, Groups: []mergeGroup{{Members: []string{a, b}, File: "a.go", Line: 12, Title: "Nil map crash",
 			Description: "One bug.", SuggestedComment: "Init the map."}}, Unchanged: idsExcept(items, a, b)}, nil
 	}}
-	st := runWorkflow(context.Background(), pullRequest{Repo: "o/r", Number: 1, HeadSHA: "abc"}, reconWorkflow(t, "", code, sec, nil, rf))
+	st := runWorkflow(context.Background(), pullRequest{Repo: "o/r", Number: 1, HeadSHA: "abc"}, reconWorkflow(t, "", code, sec, nil, rf), nil)
 	if st.Status != statusDone || st.ReconciliationNote != "" || len(st.Groups) != 1 || len(st.Findings) != 3 {
 		t.Fatalf("result = %+v", st)
 	}
@@ -128,7 +129,7 @@ func TestReconciliationGroupsTwoSteps(t *testing.T) {
 	// The risk decision is the same with and without reconciliation.
 	plain := reconWorkflow(t, "", code, sec, nil, rf)
 	plain.reconciliation = nil
-	if base := runWorkflow(context.Background(), pullRequest{Repo: "o/r", Number: 1, HeadSHA: "abc"}, plain); !reflect.DeepEqual(base.riskDecision, st.riskDecision) {
+	if base := runWorkflow(context.Background(), pullRequest{Repo: "o/r", Number: 1, HeadSHA: "abc"}, plain, nil); !reflect.DeepEqual(base.riskDecision, st.riskDecision) {
 		t.Errorf("decision %+v, without reconciliation %+v", st.riskDecision, base.riskDecision)
 	}
 }
@@ -144,7 +145,7 @@ func TestReconciliationArchitecturalReview(t *testing.T) {
 			return stepResult{Groups: []mergeGroup{{Members: ids, File: "a.go", Line: 5, Description: "Same.", SuggestedComment: "One."}},
 				Unchanged: idsExcept(items, ids...)}, nil
 		}}
-	st := runWorkflow(context.Background(), pullRequest{Repo: "o/r", Number: 1, HeadSHA: "abc"}, reconWorkflow(t, "", code, sec, nil, rf))
+	st := runWorkflow(context.Background(), pullRequest{Repo: "o/r", Number: 1, HeadSHA: "abc"}, reconWorkflow(t, "", code, sec, nil, rf), nil)
 	if st.Status != statusDone || len(st.Groups) != 1 {
 		t.Fatalf("result = %+v", st)
 	}
@@ -169,7 +170,7 @@ func TestReconciliationFindingAndPoint(t *testing.T) {
 		return stepResult{Groups: []mergeGroup{{Members: []string{p, f}, File: "db.go", Line: 7, Description: "Same.", SuggestedComment: "One comment."}},
 			Unchanged: idsExcept(items, f, p)}, nil
 	}}
-	st := runWorkflow(context.Background(), pr(1), reconWorkflow(t, "", code, nil, points, rf))
+	st := runWorkflow(context.Background(), pr(1), reconWorkflow(t, "", code, nil, points, rf), nil)
 	want := []mergeGroup{{Members: st.Groups[0].Members, Severity: "Low", File: "db.go", Line: 7, Locations: []location{{"a.go", 1}},
 		Description: "Same.", SuggestedComment: "One comment.", Tags: []string{"test"}, Steps: []string{"code review", "risk assessment"}}}
 	if !reflect.DeepEqual(st.Groups, want) || len(rf.items) != 3 {
@@ -183,7 +184,7 @@ func TestReconciliationPolicyPromptAndCodexModel(t *testing.T) {
 	}}
 	code := []finding{{Severity: "Low", File: "a.go", Description: "x"}, {Severity: "Low", File: "b.go", Description: "y"}}
 	w := reconWorkflow(t, `{"steps":{"reconciliation":{"agent":"codex","prompt":"POLICY MERGE"}}}`, code, nil, nil, rf)
-	st := runWorkflow(context.Background(), pr(1), w)
+	st := runWorkflow(context.Background(), pr(1), w, nil)
 	if st.Status != statusDone || st.Groups == nil || len(st.Groups) != 0 || st.ReconciliationNote != "" ||
 		rf.agent != "codex" || rf.model != "" || !strings.HasPrefix(rf.input, "POLICY MERGE\n\n## Pull request\n") {
 		t.Errorf("result %+v; agent %s model %q input %q", st, rf.agent, rf.model, rf.input)
@@ -232,7 +233,7 @@ func TestReconciliationRejected(t *testing.T) {
 				}
 				return tc.out(ids), nil
 			}}
-			st := runWorkflow(context.Background(), pr(1), reconWorkflow(t, "", code, nil, nil, rf))
+			st := runWorkflow(context.Background(), pr(1), reconWorkflow(t, "", code, nil, nil, rf), nil)
 			m := lastStep(st)
 			if st.Status != statusDone || st.Groups != nil || len(st.Findings) != 3 ||
 				!strings.HasPrefix(st.ReconciliationNote, "Merging related items failed: agent output is not in the reconciliation format: ") ||
@@ -249,7 +250,7 @@ func TestReconciliationAgentErrorAndTimeout(t *testing.T) {
 	rf := &reconFake{out: func([]reconciliationItem) (stepResult, error) {
 		return stepResult{ErrorKind: errExit, Usage: &agentUsage{Turns: 1}}, errors.New("claude exited with status 1: boom")
 	}}
-	st := runWorkflow(context.Background(), pr(1), reconWorkflow(t, "", code, nil, nil, rf))
+	st := runWorkflow(context.Background(), pr(1), reconWorkflow(t, "", code, nil, nil, rf), nil)
 	if m := lastStep(st); st.Status != statusDone || st.Groups != nil || st.Recommendation != recHuman ||
 		st.ReconciliationNote != "Merging related items failed: claude exited with status 1: boom. All items are shown." ||
 		m.Status != statusFailed || m.ErrorKind != errExit || m.Usage == nil || m.Step != "reconciliation" {
@@ -259,7 +260,7 @@ func TestReconciliationAgentErrorAndTimeout(t *testing.T) {
 	rf = &reconFake{block: true}
 	w := reconWorkflow(t, "", code, nil, nil, rf)
 	w.stepTimeout = 50 * time.Millisecond
-	st = runWorkflow(context.Background(), pr(1), w)
+	st = runWorkflow(context.Background(), pr(1), w, nil)
 	if m := lastStep(st); st.Status != statusDone || st.Groups != nil || st.ReconciliationNote != "Merging related items failed: timed out after 50ms. All items are shown." ||
 		m.Status != statusFailed || m.ErrorKind != errTimeout {
 		t.Errorf("timeout: %+v, metrics %+v", st, m)
@@ -273,7 +274,7 @@ func TestReconciliationAgentErrorAndTimeout(t *testing.T) {
 		<-rf.started
 		cancel()
 	}()
-	st = runWorkflow(ctx, pr(1), w)
+	st = runWorkflow(ctx, pr(1), w, nil)
 	if m := lastStep(st); st.Status != statusFailed || st.FailedStep != "reconciliation" || m.Status != statusCancelled {
 		t.Errorf("cancelled: %+v, metrics %+v", st, m)
 	}
@@ -282,7 +283,7 @@ func TestReconciliationAgentErrorAndTimeout(t *testing.T) {
 func TestReconciliationSkippedUnderTwoItems(t *testing.T) {
 	// One finding, and the point decideRisk makes from it is not listed: one item.
 	rf := &reconFake{}
-	st := runWorkflow(context.Background(), pr(1), reconWorkflow(t, "", []finding{{Severity: "High", File: "a.go", Description: "a"}}, nil, nil, rf))
+	st := runWorkflow(context.Background(), pr(1), reconWorkflow(t, "", []finding{{Severity: "High", File: "a.go", Description: "a"}}, nil, nil, rf), nil)
 	if st.Status != statusDone || rf.calls != 0 || len(st.Metrics.Steps) != 4 || st.Groups != nil || st.ReconciliationNote != "" {
 		t.Errorf("result %+v, calls %d, steps %d", st, rf.calls, len(st.Metrics.Steps))
 	}
@@ -311,14 +312,18 @@ func TestMergeGroupsSecurityAndLocations(t *testing.T) {
 }
 
 func TestParseReconciliation(t *testing.T) {
-	got, err := parseReconciliation([]byte(`{"groups":[{"members":["f0","p2"],"file":"a.go","line":12,"title":"T\nmore","description":"D","suggested_comment":" "}],"unchanged":["f1"]}`), t.TempDir())
-	want := stepResult{Groups: []mergeGroup{{Members: []string{"f0", "p2"}, File: "a.go", Line: 12, Title: "T", Description: "D"}}, Unchanged: []string{"f1"}}
+	if got, err := parseReconciliation([]byte(`{"groups":[],"unchanged":[],"earlier":[{"id":"e0","same_as":["f1"]},{"id":"e1","same_as":[]}]}`), t.TempDir()); err != nil ||
+		!reflect.DeepEqual(got.Earlier, []earlierMatch{{"e0", []string{"f1"}}, {"e1", []string{}}}) {
+		t.Errorf("parse earlier = %+v, %v", got, err)
+	}
+	got, err := parseReconciliation([]byte(`{"groups":[{"members":["f0","p2"],"file":"a.go","line":12,"title":"T\nmore","description":"D","suggested_comment":" "}],"unchanged":["f1"],"earlier":[]}`), t.TempDir())
+	want := stepResult{Groups: []mergeGroup{{Members: []string{"f0", "p2"}, File: "a.go", Line: 12, Title: "T", Description: "D"}}, Unchanged: []string{"f1"}, Earlier: []earlierMatch{}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("parse = %+v, %v", got, err)
 	}
 	// An absolute path under the checkout is made relative, so mergeGroups can match it to a member.
 	dir := t.TempDir()
-	got, err = parseReconciliation([]byte(`{"groups":[{"members":["f0","p2"],"file":"`+filepath.Join(dir, "src", "a.go")+`","line":12,"description":"D"}],"unchanged":[]}`), dir)
+	got, err = parseReconciliation([]byte(`{"groups":[{"members":["f0","p2"],"file":"`+filepath.Join(dir, "src", "a.go")+`","line":12,"description":"D"}],"unchanged":[],"earlier":[]}`), dir)
 	if err != nil || got.Groups[0].File != "src/a.go" {
 		t.Errorf("absolute file: %+v, %v", got, err)
 	}
@@ -328,12 +333,15 @@ func TestParseReconciliation(t *testing.T) {
 	}
 	for in, msg := range map[string]string{
 		`{"groups":[]}`:                          "unchanged is missing",
-		`{"unchanged":[]}`:                       "groups is missing",
+		`{"unchanged":[],"earlier":[]}`:          "groups is missing",
 		`{"groups":[],"unchanged":[],"extra":1}`: `unknown field "extra"`,
-		`{"groups":[{"members":["a","b"],"file":"a.go","line":1,"description":"d","severity":"High"}],"unchanged":[]}`: `unknown field "severity"`,
-		`{"groups":[{"members":["a","b"],"file":"a.go","description":"d"}],"unchanged":[]}`:                            "groups[0].line is missing",
-		`{"groups":[{"members":["a","b"],"file":"a.go","line":1,"description":" "}],"unchanged":[]}`:                   "groups[0].description is empty",
-		`{"groups":[],"unchanged":[]} {}`: "more than one JSON value",
+		`{"groups":[{"members":["a","b"],"file":"a.go","line":1,"description":"d","severity":"High"}],"unchanged":[],"earlier":[]}`: `unknown field "severity"`,
+		`{"groups":[{"members":["a","b"],"file":"a.go","description":"d"}],"unchanged":[],"earlier":[]}`:                            "groups[0].line is missing",
+		`{"groups":[{"members":["a","b"],"file":"a.go","line":1,"description":" "}],"unchanged":[],"earlier":[]}`:                   "groups[0].description is empty",
+		`{"groups":[],"unchanged":[],"earlier":[]} {}`:                                                                              "more than one JSON value",
+		`{"groups":[],"unchanged":[]}`:                                            "earlier is missing",
+		`{"groups":[],"unchanged":[],"earlier":[{"id":"e0"}]}`:                    "earlier[0].same_as is missing",
+		`{"groups":[],"unchanged":[],"earlier":[{"id":"e0","same_as":[],"x":1}]}`: `unknown field "x"`,
 	} {
 		if _, err := parseReconciliation([]byte(in), t.TempDir()); err == nil || !strings.Contains(err.Error(), msg) {
 			t.Errorf("%s: err = %v, want %q", in, err, msg)
@@ -342,7 +350,7 @@ func TestParseReconciliation(t *testing.T) {
 }
 
 func TestRunAgentReconciliation(t *testing.T) {
-	out := `{"groups":[{"members":["f0","f1"],"file":"a.go","line":1,"title":"t","description":"d","suggested_comment":"c"}],"unchanged":[]}`
+	out := `{"groups":[{"members":["f0","f1"],"file":"a.go","line":1,"title":"t","description":"d","suggested_comment":"c"}],"unchanged":[],"earlier":[]}`
 	rec := fakeAgent(t, "claude", `echo '{"structured_output":`+out+`}'`)
 	dir, tmp := t.TempDir(), t.TempDir()
 	got, err := runAgent(context.Background(), "claude", "PROMPT\n## Pull request\n", dir, tmp, "reconciliation", nil, "", "")
@@ -385,7 +393,7 @@ func TestResultLoadedFromBeforeReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, ok := s.load(pr(1))
-	if !ok || st.Groups != nil || st.ReconciliationNote != "" || len(st.Findings) != 1 || len(st.Points) != 1 {
+	if !ok || st.Groups != nil || st.ReconciliationNote != "" || st.Resolved != nil || len(st.Findings) != 1 || len(st.Points) != 1 {
 		t.Fatalf("load = %+v, %v", st, ok)
 	}
 	// resultID as computed before Groups existed.
@@ -400,7 +408,7 @@ func TestResultLoadedFromBeforeReconciliation(t *testing.T) {
 	}
 	// Saving it again writes no groups or note.
 	s.save(pr(1), st)
-	if b := readFile(t, s.file(prKey(pr(1)))); strings.Contains(b, `"groups"`) || strings.Contains(b, "reconciliation_note") {
+	if b := readFile(t, s.file(prKey(pr(1)))); strings.Contains(b, `"groups"`) || strings.Contains(b, "reconciliation_note") || strings.Contains(b, `"resolved"`) {
 		t.Errorf("saved %s", b)
 	}
 	// A note round-trips.
