@@ -134,7 +134,10 @@
 {{.Draft.Text}}</textarea>
 {{template "editor-actions" .}}
 </div>{{end}}
-{{define "excerpt"}}{{with .}}<div class="code"><div class="code-lines">
+{{define "file-tree"}}{{range .}}{{if .File}}{{with .File}}<a href="#file-{{.Index}}" title="{{with .PreviousFilename}}{{.}} → {{end}}{{.Filename}}"><span class="fname">{{base .Filename}}</span>{{if .Points}}<span class="pill pill-quiet">{{.Points}}</span>{{end}}</a>
+{{end}}{{else}}<details class="tree-dir" open><summary title="{{.Path}}">{{.Name}}/</summary>
+{{template "file-tree" .Children}}</details>
+{{end}}{{end}}{{end}}{{define "excerpt"}}{{with .}}<div class="code"><div class="code-lines">
 {{range .}}<div class="dl{{if eq .Kind "focus"}} focus{{end}}"><span class="dl-num">{{.New}}</span><span class="dl-code">{{.Text}}</span></div>
 {{end}}</div></div>{{else}}<p class="muted">Code excerpt not available</p>{{end}}
 {{end}}
@@ -240,8 +243,7 @@
 {{end}}<div class="diff-layout">
 <aside class="file-list">
 <label class="confirm"><input type="checkbox" id="files-with-points"> Files with points only</label>
-{{range .Diff.Files}}<a href="#file-{{.Index}}" title="{{.Filename}}"><span class="fname">{{base .Filename}}</span>{{if .Points}}<span class="pill pill-quiet">{{.Points}}</span>{{end}}</a>
-{{end}}{{with .Diff.Other}}<a href="#file-other" title="Files not in the diff"><span class="fname">Other files</span><span class="pill pill-quiet">{{$.Diff.OtherN}}</span></a>
+{{template "file-tree" .Diff.Tree}}{{with .Diff.Other}}<a href="#file-other" title="Files not in the diff"><span class="fname">Other files</span><span class="pill pill-quiet">{{$.Diff.OtherN}}</span></a>
 {{end}}{{with .Diff.Points}}<span class="label">Points</span>
 {{range .}}<a href="#d-{{.ID}}"><span class="point-no">{{.No}}</span> <span class="point-title">{{.Title}}</span>{{template "review-mark" .}}</a>
 {{end}}{{end}}</aside>
