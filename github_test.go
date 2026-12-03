@@ -14,7 +14,7 @@ import (
 
 func TestParsePRs(t *testing.T) {
 	data := []byte(`[
-		{"number":7,"title":"Add <b>","url":"https://github.com/a/b/pull/7","author":{"login":"alice"},"createdAt":"2026-11-01T10:00:00Z","isDraft":true,"headRefOid":"abc123","labels":[{"name":"dependencies","color":"0366d6"},{"name":"go"}],
+		{"number":7,"title":"Add <b>","url":"https://github.com/a/b/pull/7","author":{"login":"alice"},"createdAt":"2026-11-01T10:00:00Z","isDraft":true,"headRefOid":"abc123","baseRefOid":"base456","labels":[{"name":"dependencies","color":"0366d6"},{"name":"go"}],
 		 "additions":1234,"deletions":56,"changedFiles":7,
 		 "reviews":[
 			{"id":"PRR_1","author":{"login":"bob"},"authorAssociation":"MEMBER","body":"","submittedAt":"2026-11-01T11:00:00Z","includesCreatedEdit":false,"reactionGroups":[],"state":"APPROVED","commit":{"oid":"old999"}},
@@ -31,7 +31,7 @@ func TestParsePRs(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []pullRequest{
-		{Repo: "a/b", Title: "Add <b>", URL: "https://github.com/a/b/pull/7", Author: "alice", Labels: []string{"dependencies", "go"}, Number: 7, Draft: true, HeadSHA: "abc123", Created: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC),
+		{Repo: "a/b", Title: "Add <b>", URL: "https://github.com/a/b/pull/7", Author: "alice", Labels: []string{"dependencies", "go"}, Number: 7, Draft: true, HeadSHA: "abc123", BaseSHA: "base456", Created: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC),
 			Additions: 1234, Deletions: 56, ChangedFiles: 7, HasSize: true,
 			Reviews: []approval{{Login: "bob", Outdated: true, State: "APPROVED"}, {Login: "carol", State: "APPROVED"}, {Login: "ghost", State: "COMMENTED"}}},
 		{Repo: "a/b", Title: "Fix", URL: "https://github.com/a/b/pull/8", Author: "ghost", Number: 8, Created: time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)},
@@ -146,7 +146,7 @@ func TestRequestedDirectOrTeam(t *testing.T) {
 
 func TestPRListArgs(t *testing.T) {
 	want := []string{"pr", "list", "--repo", "github.com/o/r", "--state", "open", "--limit", "10000",
-		"--json", "number,title,url,author,createdAt,isDraft,headRefOid,labels,reviews,additions,deletions,changedFiles"}
+		"--json", "number,title,url,author,createdAt,isDraft,headRefOid,baseRefOid,labels,reviews,additions,deletions,changedFiles"}
 	if got := prListArgs("o/r"); !slices.Equal(got, want) {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
