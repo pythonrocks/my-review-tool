@@ -1,9 +1,12 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -121,9 +124,9 @@ func TestRunWorkflowShape(t *testing.T) {
 		}
 	}
 	risk := f.step("risk assessment")
-	w := workflow{noPolicy, okPrepare, counted(f.step("code review")), counted(f.step("security review")), asRisk(func(ctx context.Context, p pullRequest, ws workspace) (stepResult, error) {
-		if n := returned.Load(); n != 2 {
-			t.Errorf("risk assessment started after %d of 2 parallel steps", n)
+	w := workflow{noPolicy, okPrepare, counted(f.step("code review")), counted(f.step("security review")), counted(f.step("architectural review")), asRisk(func(ctx context.Context, p pullRequest, ws workspace) (stepResult, error) {
+		if n := returned.Load(); n != 3 {
+			t.Errorf("risk assessment started after %d of 3 parallel steps", n)
 		}
 		return risk(ctx, p, ws)
 	}), time.Minute, nil}
@@ -132,41 +135,56 @@ func TestRunWorkflowShape(t *testing.T) {
 		st := runWorkflow(context.Background(), pr(1), w)
 		done <- [2]string{st.FailedStep, st.Reason}
 	}()
-	c1, c2 := f.next(t), f.next(t) // both blocked: they run at the same time
-	if got := c1.step + "+" + c2.step; got != "code review+security review" && got != "security review+code review" {
-		t.Fatalf("parallel steps = %s", got)
+	var names []string
+	var calls []call
+	for range 3 { // all blocked: they run at the same time
+		c := f.next(t)
+		names, calls = append(names, c.step), append(calls, c)
 	}
-	c1.ret <- nil
-	c2.ret <- nil
-	c3 := f.next(t)
-	if c3.step != "risk assessment" {
-		t.Fatalf("third step = %s", c3.step)
+	if slices.Sort(names); !slices.Equal(names, []string{"architectural review", "code review", "security review"}) {
+		t.Fatalf("parallel steps = %v", names)
 	}
-	c3.ret <- nil
+	for _, c := range calls {
+		c.ret <- nil
+	}
+	c4 := f.next(t)
+	if c4.step != "risk assessment" {
+		t.Fatalf("fourth step = %s", c4.step)
+	}
+	c4.ret <- nil
 	if got := <-done; got != [2]string{"", ""} {
 		t.Fatalf("result = %q", got)
 	}
 }
 
+// The first of the three parallel steps to fail cancels the other two, and risk assessment does not run.
 func TestRunWorkflowStepFailure(t *testing.T) {
-	f := newFakes()
-	w := workflow{noPolicy, okPrepare, f.step("code review"), f.step("security review"), asRisk(neverStep(t)), time.Minute, nil}
-	done := make(chan [2]string)
-	go func() {
-		st := runWorkflow(context.Background(), pr(1), w)
-		done <- [2]string{st.FailedStep, st.Reason}
-	}()
-	calls := map[string]call{}
-	for range 2 {
-		c := f.next(t)
-		calls[c.step] = c
-	}
-	calls["code review"].ret <- errors.New("boom")
-	if !waitDone(calls["security review"].ctx) {
-		t.Fatal("security review not cancelled")
-	}
-	if got := <-done; got != [2]string{"code review", "boom"} {
-		t.Fatalf("result = %q", got)
+	steps := []string{"code review", "security review", "architectural review"}
+	for _, failing := range steps {
+		f := newFakes()
+		w := workflow{noPolicy, okPrepare, f.step(steps[0]), f.step(steps[1]), f.step(steps[2]), asRisk(neverStep(t)), time.Minute, nil}
+		done := make(chan jobStatus)
+		go func() { done <- runWorkflow(context.Background(), pr(1), w) }()
+		calls := map[string]call{}
+		for range 3 {
+			c := f.next(t)
+			calls[c.step] = c
+		}
+		calls[failing].ret <- errors.New("boom")
+		for _, s := range steps {
+			if s != failing && !waitDone(calls[s].ctx) {
+				t.Fatalf("%s failing: %s not cancelled", failing, s)
+			}
+		}
+		st := <-done
+		if st.FailedStep != failing || st.Reason != "boom" || len(st.Metrics.Steps) != 3 {
+			t.Fatalf("%s failing: result = %q, %q, %s", failing, st.FailedStep, st.Reason, js(st.Metrics.Steps))
+		}
+		for i, m := range st.Metrics.Steps {
+			if want := map[bool]string{true: statusFailed, false: statusCancelled}[steps[i] == failing]; m.Step != steps[i] || m.Status != want {
+				t.Errorf("%s failing: step %d = %s", failing, i, js(m))
+			}
+		}
 	}
 }
 
@@ -175,7 +193,7 @@ func TestRunWorkflowLongErrorIsCut(t *testing.T) {
 	fail := func(context.Context, pullRequest, workspace) (stepResult, error) {
 		return stepResult{}, errors.New(long)
 	}
-	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, okPrepare, okStep, okStep, asRisk(fail), time.Minute, nil})
+	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, okPrepare, okStep, okStep, okStep, asRisk(fail), time.Minute, nil})
 	if st.Status != statusFailed || st.FailedStep != "risk assessment" || st.Reason != long[:600] { // é is 2 bytes
 		t.Fatalf("result = %q, %d runes", st.FailedStep, len([]rune(st.Reason)))
 	}
@@ -186,7 +204,7 @@ func TestRunWorkflowTimeout(t *testing.T) {
 		<-ctx.Done()
 		return stepResult{}, ctx.Err()
 	}
-	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, okPrepare, okStep, block, asRisk(neverStep(t)), 10 * time.Millisecond, nil})
+	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, okPrepare, okStep, block, okStep, asRisk(neverStep(t)), 10 * time.Millisecond, nil})
 	if st.FailedStep != "security review" || st.Reason != "timed out after 10ms" {
 		t.Fatalf("result = %q, %q", st.FailedStep, st.Reason)
 	}
@@ -201,7 +219,7 @@ func queueFakes(t *testing.T, limit int) (*reviewQueue, *fakes) {
 // and waits for them, so no result is written while dir is removed.
 func queueIn(t *testing.T, dir string, limit int) (*reviewQueue, *fakes) {
 	f := newFakes()
-	q := newReviewQueue(limit, workflow{noPolicy, okPrepare, f.step("code review"), okStep, asRisk(okStep), time.Minute, nil}, resultStore{dir: dir})
+	q := newReviewQueue(limit, workflow{noPolicy, okPrepare, f.step("code review"), okStep, okStep, asRisk(okStep), time.Minute, nil}, resultStore{dir: dir})
 	t.Cleanup(func() {
 		q.sync(nil)
 		waitFor(t, "jobs to end", func() bool {
@@ -385,7 +403,7 @@ func TestRunWorkflowPrepareFailure(t *testing.T) {
 		tmpPrepare(t, &tmps)(ctx, pr, tmp)
 		return workspace{}, errors.New("diff too large for review: 300 KiB, limit 256 KiB")
 	}
-	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, prep, neverStep(t), neverStep(t), asRisk(neverStep(t)), time.Minute, nil})
+	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, prep, neverStep(t), neverStep(t), neverStep(t), asRisk(neverStep(t)), time.Minute, nil})
 	if st.Findings != nil || st.Status != statusFailed || st.FailedStep != "prepare" || st.Reason != "diff too large for review: 300 KiB, limit 256 KiB" {
 		t.Fatalf("result = %+v", st)
 	}
@@ -395,7 +413,7 @@ func TestRunWorkflowPrepareFailure(t *testing.T) {
 		<-ctx.Done()
 		return workspace{}, ctx.Err()
 	}
-	if st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, slow, neverStep(t), neverStep(t), asRisk(neverStep(t)), 10 * time.Millisecond, nil}); st.FailedStep != "prepare" || st.Reason != "timed out after 10ms" {
+	if st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, slow, neverStep(t), neverStep(t), neverStep(t), asRisk(neverStep(t)), 10 * time.Millisecond, nil}); st.FailedStep != "prepare" || st.Reason != "timed out after 10ms" {
 		t.Fatalf("timeout result = %q, %q", st.FailedStep, st.Reason)
 	}
 }
@@ -416,9 +434,10 @@ func TestRunWorkflowFindingsAndCleanup(t *testing.T) {
 		riskGot = slices.SortedFunc(slices.Values(findings), byStep)
 		return stepResult{Areas: []areaEntry{{Area: "authentication", File: "b.go", Line: 2, Reason: "login"}}, Points: []pointOfInterest{{File: "c.go", Line: 0, Reason: "extra"}}}, nil
 	}
-	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, tmpPrepare(t, &tmps), review("High"), review("Low"), riskStep, time.Minute, nil})
+	st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, tmpPrepare(t, &tmps), review("High"), review("Low"), review("Low"), riskStep, time.Minute, nil})
 	slices.SortFunc(st.Findings, byStep)
-	want := []taggedFinding{{Step: "code review", finding: finding{Severity: "High", File: "a.go", Description: "d", Line: 1}}, {Step: "security review", finding: finding{Severity: "Low", File: "a.go", Description: "d", Line: 1, Tags: []string{"security"}}}}
+	want := []taggedFinding{{Step: "architectural review", finding: finding{Severity: "Low", File: "a.go", Description: "d", Line: 1, Tags: []string{"architecture"}}},
+		{Step: "code review", finding: finding{Severity: "High", File: "a.go", Description: "d", Line: 1}}, {Step: "security review", finding: finding{Severity: "Low", File: "a.go", Description: "d", Line: 1, Tags: []string{"security"}}}}
 	if st.Status != statusDone || st.FailedStep != "" || st.Reason != "" || !reflect.DeepEqual(st.Findings, want) || st.Summary != "summary High" {
 		t.Fatalf("result = %+v", st)
 	}
@@ -435,7 +454,7 @@ func TestRunWorkflowFindingsAndCleanup(t *testing.T) {
 	fail := func(context.Context, pullRequest, workspace) (stepResult, error) {
 		return stepResult{}, errors.New("boom")
 	}
-	if st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, tmpPrepare(t, &tmps), review("High"), okStep, asRisk(fail), time.Minute, nil}); st.Findings != nil || st.Summary != "" || st.FailedStep != "risk assessment" || st.Reason != "boom" || !reflect.DeepEqual(st.riskDecision, riskDecision{}) {
+	if st := runWorkflow(context.Background(), pr(1), workflow{noPolicy, tmpPrepare(t, &tmps), review("High"), okStep, okStep, asRisk(fail), time.Minute, nil}); st.Findings != nil || st.Summary != "" || st.FailedStep != "risk assessment" || st.Reason != "boom" || !reflect.DeepEqual(st.riskDecision, riskDecision{}) {
 		t.Fatalf("failure result = %+v", st)
 	}
 	assertRemoved(t, tmps)
@@ -447,7 +466,7 @@ func TestRunWorkflowFindingsAndCleanup(t *testing.T) {
 		<-ctx.Done()
 		return stepResult{}, ctx.Err()
 	}
-	if st := runWorkflow(ctx, pr(1), workflow{noPolicy, tmpPrepare(t, &tmps), block, okStep, asRisk(neverStep(t)), time.Minute, nil}); st.Findings != nil || st.FailedStep != "code review" {
+	if st := runWorkflow(ctx, pr(1), workflow{noPolicy, tmpPrepare(t, &tmps), block, okStep, okStep, asRisk(neverStep(t)), time.Minute, nil}); st.Findings != nil || st.FailedStep != "code review" {
 		t.Fatalf("cancelled result = %+v", st)
 	}
 	assertRemoved(t, tmps)
@@ -485,6 +504,7 @@ func TestNewWorkflowPassesStepConfig(t *testing.T) {
 	var cfg config
 	cfg.Steps.CodeReview = stepConfig{Agent: "claude", Prompt: "CODE PROMPT", Model: "m1"}
 	cfg.Steps.SecurityReview = stepConfig{Agent: "codex", Prompt: "SEC PROMPT", Model: "m2"}
+	cfg.Steps.ArchitecturalReview = stepConfig{Agent: "claude", Prompt: "ARCH PROMPT", Model: "m5"}
 	cfg.Steps.RiskAssessment = stepConfig{Agent: "codex", Prompt: "RISK PROMPT", Model: "m3"}
 	cfg.Steps.Reconciliation = stepConfig{Agent: "claude", Prompt: "REC PROMPT", Model: "m4"}
 	cfg.SkillsDir = "/skills"
@@ -508,8 +528,8 @@ func TestNewWorkflowPassesStepConfig(t *testing.T) {
 	if err != nil || !slices.Equal(fetched, []string{"a/b"}) || !reflect.DeepEqual(pol, resolvePolicy(nil, cfg)) {
 		t.Fatalf("policy = %+v, %v; fetched %v", pol, err, fetched)
 	}
-	ws := workspace{Dir: "/t/src", Tmp: "/t", Diff: "DIFF", Description: "DESC", Policy: pol}
-	for _, s := range []step{w.codeReview, w.securityReview} {
+	ws := workspace{Dir: "/t/src", Tmp: "/t", Diff: "DIFF", Description: "DESC", BaseDocs: "## Base branch docs\nDOCS\n", Policy: pol}
+	for _, s := range []step{w.codeReview, w.securityReview, w.architecturalReview} {
 		if _, err := s(context.Background(), pr, ws); err != nil {
 			t.Fatal(err)
 		}
@@ -525,6 +545,7 @@ func TestNewWorkflowPassesStepConfig(t *testing.T) {
 	want := []call{
 		{"claude", agentInput("CODE PROMPT", pr, "abc", "DESC", "DIFF"), "/t/src", "/t", "code-review", nil, "/skills", "m1"},
 		{"codex", agentInput("SEC PROMPT", pr, "abc", "DESC", "DIFF"), "/t/src", "/t", "security-review", nil, "/skills", "m2"},
+		{"claude", agentInput("ARCH PROMPT", pr, "abc", "DESC\n\n## Base branch docs\nDOCS", "DIFF"), "/t/src", "/t", "architectural-review", nil, "/skills", "m5"},
 		{"codex", riskInput("RISK PROMPT", pr, "abc", "DESC", "DIFF", pol.Areas, findings), "/t/src", "/t", "risk-assessment", defaultSensitiveAreas, "/skills", "m3"},
 		{"claude", reconciliationInput("REC PROMPT", pr, "abc", "DESC", "DIFF", items), "/t/src", "/t", "reconciliation", nil, "/skills", "m4"},
 	}
@@ -558,6 +579,7 @@ func TestRunWorkflowAppliesPolicy(t *testing.T) {
 	var cfg config
 	cfg.Steps.CodeReview = stepConfig{Agent: "claude", Prompt: "CODE PROMPT"}
 	cfg.Steps.SecurityReview = stepConfig{Agent: "codex", Prompt: "SEC PROMPT"}
+	cfg.Steps.ArchitecturalReview = stepConfig{Agent: "claude", Prompt: "ARCH PROMPT"}
 	cfg.Steps.RiskAssessment = stepConfig{Agent: "codex", Prompt: "RISK PROMPT"}
 	var mu sync.Mutex
 	got := map[string][3]string{} // step: agent, input, areas
@@ -568,7 +590,8 @@ func TestRunWorkflowAppliesPolicy(t *testing.T) {
 		return stepResult{}, nil // the agent reports no sensitive area
 	}
 	w := newWorkflow(cfg, fixedPolicy(t, `{"sensitive_areas":[{"name":"payments","paths":["billing/**"]}],
-		"steps":{"security_review":{"agent":"claude","prompt":"POLICY SEC"},"risk_assessment":{"prompt":"POLICY RISK"}}}`, nil), run)
+		"steps":{"security_review":{"agent":"claude","prompt":"POLICY SEC"},"risk_assessment":{"prompt":"POLICY RISK"},
+		"architectural_review":{"prompt":"POLICY ARCH"}}}`, nil), run)
 	diff := "diff --git a/billing/pay.go b/billing/pay.go\n--- a/billing/pay.go\n+++ b/billing/pay.go\n@@ -1 +1 @@\n-a\n+b\n"
 	w.prepare = func(_ context.Context, _ pullRequest, tmp string) (workspace, error) {
 		return workspace{Dir: filepath.Join(tmp, "src"), Tmp: tmp, Diff: diff}, nil
@@ -585,6 +608,9 @@ func TestRunWorkflowAppliesPolicy(t *testing.T) {
 	if g := got["security-review"]; g[0] != "claude" || g[1] != agentInput("POLICY SEC", p, "abc", "", diff) {
 		t.Errorf("security review got %q", g)
 	}
+	if g := got["architectural-review"]; g[0] != "claude" || !strings.HasPrefix(g[1], "POLICY ARCH\n\n## Pull request\n") {
+		t.Errorf("architectural review got %q", g)
+	}
 	if g := got["risk-assessment"]; g[0] != "codex" || !strings.HasPrefix(g[1], "POLICY RISK\n\n## Pull request\n") || g[2] != "payments" ||
 		!strings.Contains(g[1], `[{"name":"payments","description":"","paths":["billing/**"]}]`) {
 		t.Errorf("risk assessment got %q", g)
@@ -597,6 +623,51 @@ func TestRunWorkflowAppliesPolicy(t *testing.T) {
 	}
 }
 
+// Only the architectural review gets the base branch docs block: the base version of a doc, not the head one
+// from the checkout, between the description and the diff; with no docs, the no-docs line.
+func TestArchitecturalReviewGetsBaseDocs(t *testing.T) {
+	tgz := tarball(t, entry{name: "o-r-sha/docs/architecture.md", typeflag: tar.TypeReg, body: "HEAD ARCHITECTURE"})
+	tarFn := func(_ context.Context, _, _ string, extract func(io.Reader) error) error {
+		return extract(bytes.NewReader(tgz))
+	}
+	diff := func(context.Context, string, int) ([]byte, error) { return []byte("DIFF\n"), nil }
+	body := func(context.Context, string, int) ([]byte, error) { return []byte("DESC"), nil }
+	blob := func(context.Context, string, string) ([]byte, error) { return []byte("BASE ARCHITECTURE\n"), nil }
+	for _, tc := range []struct {
+		name  string
+		tree  []treeEntry
+		block string
+	}{
+		{"docs", []treeEntry{{Path: "docs/architecture.md", Type: "blob", SHA: "b1", Size: 18}}, "==== docs/architecture.md ====\nBASE ARCHITECTURE\n"},
+		{"no docs", nil, noDocsMessage},
+	} {
+		tree := func(context.Context, string, string) ([]treeEntry, error) { return tc.tree, nil }
+		var mu sync.Mutex
+		inputs := map[string]string{}
+		run := func(_ context.Context, _, input, _, _, step string, _ []string, _, _ string) (stepResult, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			inputs[step] = input
+			return stepResult{}, nil
+		}
+		w := newWorkflow(defaultConfig(), fixedPolicy(t, "", nil), run)
+		w.prepare = newPrepare(tarFn, diff, body, tree, blob)
+		if st := runWorkflow(context.Background(), pullRequest{Repo: "o/r", Number: 1, HeadSHA: "head", BaseSHA: "base"}, w); st.Status != statusDone {
+			t.Fatalf("%s: %+v", tc.name, st)
+		}
+		arch := inputs["architectural-review"]
+		if !strings.Contains(arch, "Description:\nDESC\n\n## Base branch docs\n") || !strings.Contains(arch, tc.block) ||
+			!strings.Contains(arch, "\n\n## Diff\nDIFF\n") || strings.Index(arch, tc.block) > strings.Index(arch, "## Diff") || strings.Contains(arch, "HEAD ARCHITECTURE") {
+			t.Errorf("%s: architectural review input %q", tc.name, arch)
+		}
+		for _, step := range []string{"code-review", "security-review"} {
+			if in := inputs[step]; in == "" || strings.Contains(in, "## Base branch docs") {
+				t.Errorf("%s: %s input %q", tc.name, step, in)
+			}
+		}
+	}
+}
+
 func TestRunWorkflowIgnoresCheckoutPolicy(t *testing.T) {
 	w := newWorkflow(config{}, fixedPolicy(t, "", nil), nil) // 404: no policy on the default branch
 	w.prepare = func(_ context.Context, _ pullRequest, tmp string) (workspace, error) {
@@ -606,7 +677,7 @@ func TestRunWorkflowIgnoresCheckoutPolicy(t *testing.T) {
 		}
 		return workspace{Dir: dir, Tmp: tmp}, os.WriteFile(filepath.Join(dir, ".myreview.json"), []byte(`{"severity_threshold":"Low","sensitive_areas":[]}`), 0o600)
 	}
-	w.codeReview, w.securityReview, w.riskAssessment = okStep, okStep, asRisk(okStep)
+	w.codeReview, w.securityReview, w.architecturalReview, w.riskAssessment = okStep, okStep, okStep, asRisk(okStep)
 	st := runWorkflow(context.Background(), pr(1), w)
 	if st.Status != statusDone || st.Threshold != "High" || st.ThresholdSource != policySourceDefault ||
 		!slices.Equal(st.SensitiveAreas, defaultSensitiveAreas) || st.AreasSource != policySourceDefault {
@@ -645,7 +716,7 @@ func TestRunWorkflowPolicyFailures(t *testing.T) {
 		<-ctx.Done()
 		return effectivePolicy{}, ctx.Err()
 	},
-		okPrepare, neverStep(t), neverStep(t), asRisk(neverStep(t)), 10 * time.Millisecond, nil}
+		okPrepare, neverStep(t), neverStep(t), neverStep(t), asRisk(neverStep(t)), 10 * time.Millisecond, nil}
 	if st := runWorkflow(context.Background(), pr(1), w); st.FailedStep != "policy" || st.Reason != "timed out after 10ms" {
 		t.Errorf("slow fetch = %+v", st)
 	}
@@ -660,7 +731,7 @@ func TestRunWorkflowKeepsPolicyItStartedWith(t *testing.T) {
 		return parsePolicy([]byte(answer.Load().(string)))
 	}, nil)
 	f := newFakes()
-	w.prepare, w.codeReview, w.securityReview, w.riskAssessment = okPrepare, f.step("code review"), okStep, asRisk(okStep)
+	w.prepare, w.codeReview, w.securityReview, w.architecturalReview, w.riskAssessment = okPrepare, f.step("code review"), okStep, okStep, asRisk(okStep)
 	done := make(chan jobStatus)
 	go func() { done <- runWorkflow(context.Background(), pr(1), w) }()
 	c := f.next(t)

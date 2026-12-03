@@ -48,7 +48,8 @@ func unchanged(cfg config) settingsInput {
 	return settingsInput{Repos: cfg.Repositories, CodeReview: cfg.Steps.CodeReview.Prompt,
 		SecurityReview: cfg.Steps.SecurityReview.Prompt, RiskAssessment: cfg.Steps.RiskAssessment.Prompt, SkillsDir: cfg.skillsDirRaw,
 		CodeReviewModel: cfg.Steps.CodeReview.Model, SecurityReviewModel: cfg.Steps.SecurityReview.Model, RiskAssessmentModel: cfg.Steps.RiskAssessment.Model,
-		Reconciliation: cfg.Steps.Reconciliation.Prompt, ReconciliationModel: cfg.Steps.Reconciliation.Model}
+		Reconciliation: cfg.Steps.Reconciliation.Prompt, ReconciliationModel: cfg.Steps.Reconciliation.Model,
+		ArchitecturalReview: cfg.Steps.ArchitecturalReview.Prompt, ArchitecturalReviewModel: cfg.Steps.ArchitecturalReview.Model}
 }
 
 func decodeJSON(t *testing.T, b []byte) any {
@@ -93,6 +94,7 @@ const handEdited = `{
     "steps": {
         "code_review": {"agent": "codex", "prompt_file": "mine/cr.md", "x_extra": true, "model": "gpt-5"},
         "security_review": {"agent": "claude", "prompt_file": "", "model": "sonnet"},
+        "architectural_review": {"agent": "claude", "prompt_file": "", "model": ""},
         "risk_assessment": {"agent": "claude", "prompt_file": "", "model": ""},
         "reconciliation": {"agent": "claude", "prompt_file": "", "model": ""},
         "future_step": {"agent": "claude"}

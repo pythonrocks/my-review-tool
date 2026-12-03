@@ -19,10 +19,11 @@ type config struct {
 	AutoReviewMaxAge string `json:"auto_review_max_age"`
 	autoReviewMaxAge time.Duration
 	Steps            struct {
-		CodeReview     stepConfig `json:"code_review"`
-		SecurityReview stepConfig `json:"security_review"`
-		RiskAssessment stepConfig `json:"risk_assessment"`
-		Reconciliation stepConfig `json:"reconciliation"`
+		CodeReview          stepConfig `json:"code_review"`
+		SecurityReview      stepConfig `json:"security_review"`
+		ArchitecturalReview stepConfig `json:"architectural_review"`
+		RiskAssessment      stepConfig `json:"risk_assessment"`
+		Reconciliation      stepConfig `json:"reconciliation"`
 	} `json:"steps"`
 	Skip []skipRule `json:"skip"`
 	// SkillsDir is the folder of skills the Claude agent may use, an absolute path after parseConfig; "" is off.
@@ -97,6 +98,7 @@ func defaultConfig() config {
 	cfg := config{Concurrency: 2, QuietPeriod: duration{5 * time.Minute}, AutoReviewMaxAge: "168h"}
 	cfg.Steps.CodeReview = stepConfig{Agent: "claude", Prompt: codeReviewPrompt}
 	cfg.Steps.SecurityReview = stepConfig{Agent: "claude", Prompt: securityReviewPrompt}
+	cfg.Steps.ArchitecturalReview = stepConfig{Agent: "claude", Prompt: architecturalReviewPrompt}
 	cfg.Steps.RiskAssessment = stepConfig{Agent: "claude", Prompt: riskPrompt}
 	cfg.Steps.Reconciliation = stepConfig{Agent: "claude", Prompt: reconciliationPrompt}
 	return cfg
@@ -105,17 +107,20 @@ func defaultConfig() config {
 // parseConfig validates data, the config file at path; readPrompt reads a prompt_file relative to path's dir.
 func parseConfig(path string, data []byte, readPrompt func(rel string) ([]byte, error)) (config, error) {
 	cfg := defaultConfig()
-	cfg.Steps.Reconciliation.Agent = "" // set below when the file leaves it out
+	cfg.Steps.ArchitecturalReview.Agent, cfg.Steps.Reconciliation.Agent = "", "" // set below when the file leaves them out
 	var err error
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		cfg.Steps.Reconciliation.Agent = "claude"
+		cfg.Steps.ArchitecturalReview.Agent, cfg.Steps.Reconciliation.Agent = "claude", "claude"
 		return cfg, fmt.Errorf("config %s: %w", path, err)
 	}
-	if s := &cfg.Steps; s.Reconciliation.Agent == "" {
-		// Follows the other steps when they share one agent, so a codex-only config stays codex-only.
-		s.Reconciliation.Agent = "claude"
-		if a := s.CodeReview.Agent; a == s.SecurityReview.Agent && a == s.RiskAssessment.Agent {
-			s.Reconciliation.Agent = a
+	s := &cfg.Steps
+	for _, sc := range []*stepConfig{&s.ArchitecturalReview, &s.Reconciliation} {
+		if sc.Agent == "" {
+			// Follows the other steps when they share one agent, so a codex-only config stays codex-only.
+			sc.Agent = "claude"
+			if a := s.CodeReview.Agent; a == s.SecurityReview.Agent && a == s.RiskAssessment.Agent {
+				sc.Agent = a
+			}
 		}
 	}
 	if cfg.autoReviewMaxAge, err = time.ParseDuration(cfg.AutoReviewMaxAge); err != nil || cfg.autoReviewMaxAge < 0 {
@@ -153,7 +158,8 @@ func parseConfig(path string, data []byte, readPrompt func(rel string) ([]byte, 
 		r.re = re
 	}
 	for name, sc := range map[string]*stepConfig{"code_review": &cfg.Steps.CodeReview, "security_review": &cfg.Steps.SecurityReview,
-		"risk_assessment": &cfg.Steps.RiskAssessment, "reconciliation": &cfg.Steps.Reconciliation} {
+		"architectural_review": &cfg.Steps.ArchitecturalReview,
+		"risk_assessment":      &cfg.Steps.RiskAssessment, "reconciliation": &cfg.Steps.Reconciliation} {
 		if sc.Agent != "claude" && sc.Agent != "codex" {
 			return cfg, fmt.Errorf("config %s: steps.%s.agent must be \"claude\" or \"codex\", got %q", path, name, sc.Agent)
 		}

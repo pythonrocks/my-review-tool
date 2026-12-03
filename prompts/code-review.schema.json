@@ -17,7 +17,7 @@
           "description": {"type": "string"},
           "title": {"type": "string", "description": "Short one-line title naming the problem, at most 80 characters."},
           "suggested_comment": {"type": "string", "description": "Comment to the PR author, ready to post as an inline review comment on that line: what is wrong and how to fix it, constructive, no severity prefix."},
-          "tags": {"type": "array", "items": {"type": "string", "enum": ["security", "bug", "performance", "code-smell", "maintainability", "test", "docs"]}, "description": "One or more kinds of problem."}
+          "tags": {"type": "array", "items": {"type": "string", "enum": ["security", "bug", "performance", "code-smell", "maintainability", "test", "docs", "architecture"]}, "description": "One or more kinds of problem."}
         }
       }
     }

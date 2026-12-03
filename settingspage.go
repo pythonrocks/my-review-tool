@@ -41,8 +41,8 @@ type settingsData struct {
 }
 
 // builtinPrompts are the embedded prompts by step key.
-var builtinPrompts = map[string]string{"code_review": codeReviewPrompt, "security_review": securityReviewPrompt, "risk_assessment": riskPrompt,
-	"reconciliation": reconciliationPrompt}
+var builtinPrompts = map[string]string{"code_review": codeReviewPrompt, "security_review": securityReviewPrompt,
+	"architectural_review": architecturalReviewPrompt, "risk_assessment": riskPrompt, "reconciliation": reconciliationPrompt}
 
 // settingsData shows the current config; agent, repos, skillsDir, and prompts and models (by step key) replace its
 // values when not nil, for a re-render of the user's input.
@@ -52,10 +52,12 @@ func (h *configHolder) settingsData(first bool, agent *string, repos []string, p
 	d := settingsData{First: first, Tab: "code_review", Repos: cfg.Repositories, ConfigPath: h.path, SkillsDir: cfg.skillsDirRaw, Steps: []settingsStep{
 		{"code_review", "Code review", s.CodeReview.Agent, s.CodeReview.Prompt, s.CodeReview.Model},
 		{"security_review", "Security review", s.SecurityReview.Agent, s.SecurityReview.Prompt, s.SecurityReview.Model},
+		{"architectural_review", "Architectural review", s.ArchitecturalReview.Agent, s.ArchitecturalReview.Prompt, s.ArchitecturalReview.Model},
 		{"risk_assessment", "Risk assessment", s.RiskAssessment.Agent, s.RiskAssessment.Prompt, s.RiskAssessment.Model},
 		{"reconciliation", "Reconciliation", s.Reconciliation.Agent, s.Reconciliation.Prompt, s.Reconciliation.Model},
 	}}
-	if a := s.CodeReview.Agent; a == s.SecurityReview.Agent && a == s.RiskAssessment.Agent && a == s.Reconciliation.Agent {
+	if a := s.CodeReview.Agent; a == s.SecurityReview.Agent && a == s.ArchitecturalReview.Agent && a == s.RiskAssessment.Agent &&
+		a == s.Reconciliation.Agent {
 		d.Agent = a
 	} else {
 		d.Mixed = true
@@ -187,7 +189,8 @@ func registerSettings(mux *http.ServeMux, ch *configHolder) {
 			RiskAssessment: r.PostFormValue("prompt_risk_assessment"), SkillsDir: r.PostFormValue("skills_dir"),
 			CodeReviewModel: r.PostFormValue("model_code_review"), SecurityReviewModel: r.PostFormValue("model_security_review"),
 			RiskAssessmentModel: r.PostFormValue("model_risk_assessment"),
-			Reconciliation:      r.PostFormValue("prompt_reconciliation"), ReconciliationModel: r.PostFormValue("model_reconciliation")}
+			Reconciliation:      r.PostFormValue("prompt_reconciliation"), ReconciliationModel: r.PostFormValue("model_reconciliation"),
+			ArchitecturalReview: r.PostFormValue("prompt_architectural_review"), ArchitecturalReviewModel: r.PostFormValue("model_architectural_review")}
 		_, err := ch.saveAndApply(r.Context(), in)
 		if err == nil {
 			seeOther(w, r, "/")
@@ -200,8 +203,10 @@ func registerSettings(mux *http.ServeMux, ch *configHolder) {
 			repos = []string{}
 		}
 		d := ch.settingsData(r.PostFormValue("first") == "1", &agent, repos,
-			map[string]string{"code_review": in.CodeReview, "security_review": in.SecurityReview, "risk_assessment": in.RiskAssessment, "reconciliation": in.Reconciliation},
-			map[string]string{"code_review": in.CodeReviewModel, "security_review": in.SecurityReviewModel, "risk_assessment": in.RiskAssessmentModel, "reconciliation": in.ReconciliationModel},
+			map[string]string{"code_review": in.CodeReview, "security_review": in.SecurityReview, "architectural_review": in.ArchitecturalReview,
+				"risk_assessment": in.RiskAssessment, "reconciliation": in.Reconciliation},
+			map[string]string{"code_review": in.CodeReviewModel, "security_review": in.SecurityReviewModel, "architectural_review": in.ArchitecturalReviewModel,
+				"risk_assessment": in.RiskAssessmentModel, "reconciliation": in.ReconciliationModel},
 			&in.SkillsDir)
 		d.Error = err.Error()
 		var fe fieldError

@@ -1,6 +1,6 @@
 # Reconciliation
 
-Code review, security review and risk assessment each reported on a pull request on their own, so one issue can appear several times. You merge those duplicates. Read the items under "## Items" below, the diff, and use the checkout of the head commit (the current directory) for context.
+Code review, security review, architectural review and risk assessment each reported on a pull request on their own, so one issue can appear several times. You merge those duplicates. Read the items under "## Items" below, the diff, and use the checkout of the head commit (the current directory) for context.
 
 ## What to group
 

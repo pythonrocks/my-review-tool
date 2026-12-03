@@ -40,7 +40,10 @@ func TestEmbeddedPrompts(t *testing.T) {
 			t.Errorf("%s schema: required %v, properties %v", name, schema.Required, schema.Properties)
 		}
 	}
-	for name, p := range map[string]string{"code": codeReviewPrompt, "security": securityReviewPrompt} {
+	if !strings.Contains(architecturalReviewPrompt, "Every finding includes architecture") || !strings.Contains(architecturalReviewPrompt, "## Base branch docs") {
+		t.Error("architectural review prompt lacks the architecture tag rule or the docs block")
+	}
+	for name, p := range map[string]string{"code": codeReviewPrompt, "security": securityReviewPrompt, "architectural": architecturalReviewPrompt} {
 		empty := `{"findings": []}`
 		if name == "code" {
 			empty = `{"summary": "...", "findings": []}`
