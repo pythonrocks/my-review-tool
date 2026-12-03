@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"database/sql"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -88,7 +90,7 @@ func TestMetricsDBMigratesAndReopens(t *testing.T) {
 	db := readDB(t, dir)
 	var v int
 	db.QueryRow("PRAGMA user_version").Scan(&v)
-	if v != 3 || count(t, db, "ai_runs") != 2 || count(t, db, "ai_steps") != 6 || count(t, db, "ai_step_models") != 6 {
+	if v != len(migrations) || count(t, db, "ai_runs") != 2 || count(t, db, "ai_steps") != 6 || count(t, db, "ai_step_models") != 6 {
 		t.Fatalf("version %d, runs %d, steps %d, models %d", v, count(t, db, "ai_runs"), count(t, db, "ai_steps"), count(t, db, "ai_step_models"))
 	}
 }
@@ -305,11 +307,11 @@ func TestMetricsDBCloseDrains(t *testing.T) {
 	}
 }
 
-// TestMetricsDBMigratesOld migrates a version 1 and a version 2 file holding a step row in the old shape.
+// TestMetricsDBMigratesOld migrates a version 1, 2 and 3 file holding a step row in the old shape.
 func TestMetricsDBMigratesOld(t *testing.T) {
 	all := migrations
 	defer func() { migrations = all }()
-	for from := 1; from <= 2; from++ {
+	for from := 1; from <= 3; from++ {
 		dir := t.TempDir()
 		migrations = all[:from]
 		openTestDB(t, dir).close(5 * time.Second)
@@ -322,11 +324,12 @@ INSERT INTO ai_steps (run_id, seq, step, agent, started_at, finished_at, wall_ms
 		m := openTestDB(t, dir)
 		m.record(sampleRun("r1", time.Now()))
 		m.recordReview(sampleReview("r1", time.Now()))
+		m.recordChat(sampleChat(0, nil))
 		m.close(5 * time.Second)
 		db := readDB(t, dir)
 		var v int
 		db.QueryRow("PRAGMA user_version").Scan(&v)
-		if v != 3 || count(t, db, "ai_runs") != 2 || count(t, db, "ai_steps") != 4 || count(t, db, "review_submissions") != 1 || count(t, db, "review_step_counts") != 2 {
+		if v != 4 || count(t, db, "ai_chat_answers") != 1 || count(t, db, "ai_runs") != 2 || count(t, db, "ai_steps") != 4 || count(t, db, "review_submissions") != 1 || count(t, db, "review_step_counts") != 2 {
 			t.Fatalf("from %d: version %d, runs %d, steps %d, reviews %d", from, v, count(t, db, "ai_runs"), count(t, db, "ai_steps"), count(t, db, "review_submissions"))
 		}
 		var old, cur sql.NullString
@@ -393,5 +396,59 @@ func TestMetricsDBReviewRows(t *testing.T) {
 	db.QueryRow("SELECT group_concat(step || ':' || suggested || '/' || accepted_as_is || '/' || modified, ';') FROM review_step_counts WHERE submission_id = 1").Scan(&steps)
 	if steps != "code review:2/1/0;risk assessment:1/0/1" {
 		t.Fatalf("steps %q", steps)
+	}
+}
+
+func sampleChat(seq int, u *agentUsage) chatRecord {
+	at := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	return chatRecord{ChatID: "c1", Seq: seq, Repo: "o/r", Number: 7, HeadSHA: "abc", RunID: "r1", Agent: "claude", Model: "opus",
+		PromptSHA: "p", StartedAt: at, FinishedAt: at.Add(1500 * time.Millisecond), Usage: u, Status: statusDone}
+}
+
+func TestMetricsDBChatRows(t *testing.T) {
+	dir := t.TempDir()
+	m := openTestDB(t, dir)
+	m.recordChat(sampleChat(0, &agentUsage{APIMs: 900, Turns: 2, tokens: tokens{10, 20, 30, 40}, CostUSD: fptr(0.04)}))
+	failed := sampleChat(1, nil)
+	failed.RunID, failed.Model, failed.PromptSHA, failed.Status, failed.ErrorKind = "", "", "", statusCancelled, errCancelled
+	m.recordChat(failed)
+	m.close(5 * time.Second)
+	db := readDB(t, dir)
+	var got []string
+	rows, err := db.Query(`SELECT seq, repo, number, head_sha, quote(run_id), agent, quote(requested_model), quote(prompt_sha), started_at, finished_at,
+		wall_ms, quote(api_ms), quote(turns), quote(input_tokens), quote(output_tokens), quote(cache_read_tokens), quote(cache_write_tokens),
+		quote(cost_usd), status, quote(error_kind), app_version = ? FROM ai_chat_answers ORDER BY seq`, version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cols, _ := rows.Columns()
+	for rows.Next() {
+		vals := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			t.Fatal(err)
+		}
+		var b strings.Builder
+		for i, v := range vals {
+			if i > 0 {
+				b.WriteString("|")
+			}
+			fmt.Fprint(&b, v)
+		}
+		got = append(got, b.String())
+	}
+	rows.Close()
+	want := []string{
+		"0|o/r|7|abc|'r1'|claude|'opus'|'p'|2026-12-03T10:00:00Z|2026-12-03T10:00:01Z|1500|900|2|10|20|30|40|0.04|done|NULL|1",
+		"1|o/r|7|abc|NULL|claude|NULL|NULL|2026-12-03T10:00:00Z|2026-12-03T10:00:01Z|1500|NULL|NULL|NULL|NULL|NULL|NULL|NULL|cancelled|'cancelled'|1",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("rows\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if count(t, db, "ai_runs") != 0 || count(t, db, "ai_steps") != 0 {
+		t.Error("a chat answer wrote review rows")
 	}
 }

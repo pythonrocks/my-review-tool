@@ -90,6 +90,7 @@ func TestLoadConfigStepsDefault(t *testing.T) {
 	want.ArchitecturalReview = stepConfig{Agent: "claude", Prompt: architecturalReviewPrompt}
 	want.RiskAssessment = stepConfig{Agent: "claude", Prompt: riskPrompt}
 	want.Reconciliation = stepConfig{Agent: "claude", Prompt: reconciliationPrompt}
+	want.Chat = chatConfig{Prompt: chatPrompt}
 	if cfg.Steps != want {
 		t.Errorf("steps = %+v, want claude with the built-in prompts", cfg.Steps)
 	}
@@ -148,6 +149,20 @@ func TestLoadConfigStepsOverride(t *testing.T) {
 	}
 }
 
+func TestLoadConfigChat(t *testing.T) {
+	path := writeConfig(t, `{"steps": {"code_review": {"agent": "codex"}, "security_review": {"agent": "codex"}, "risk_assessment": {"agent": "codex"}, "chat": {"prompt_file": "chat.md"}}}`)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "chat.md"), []byte("ASK ME"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(path)
+	if want := (chatConfig{PromptFile: "chat.md", Prompt: "ASK ME"}); err != nil || cfg.Steps.Chat != want {
+		t.Errorf("chat = %+v, %v; want %+v", cfg.Steps.Chat, err, want)
+	}
+	if cfg.Steps.Reconciliation.Agent != "codex" { // chat stays out of the one-agent rule
+		t.Errorf("reconciliation agent = %q, want codex", cfg.Steps.Reconciliation.Agent)
+	}
+}
+
 func TestLoadConfigStepsErrors(t *testing.T) {
 	path := writeConfig(t, `{}`)
 	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "empty.md"), []byte(" \n"), 0o600); err != nil {
@@ -170,6 +185,10 @@ func TestLoadConfigStepsErrors(t *testing.T) {
 		{`{"steps": {"architectural_review": {"prompt_file": "nope.md"}}}`, "steps.architectural_review.prompt_file: open "},
 		{`{"steps": {"architectural_review": {"model": "-m"}}}`, `steps.architectural_review.model must not start with "-" or contain whitespace or control characters, got "-m"`},
 		{`{"steps": {"code_review": {"model": 4}}}`, "json: cannot unmarshal number into Go struct field"},
+		{`{"steps": {"chat": {"agent": "codex"}}}`, "steps.chat takes only prompt_file"},
+		{`{"steps": {"chat": {"prompt_file": "chat.md", "model": "sonnet"}}}`, "steps.chat takes only prompt_file"},
+		{`{"steps": {"chat": {"prompt_file": "nope.md"}}}`, "steps.chat.prompt_file: open "},
+		{`{"steps": {"chat": {"prompt_file": "empty.md"}}}`, "steps.chat.prompt_file: empty.md is empty"},
 	}
 	for _, tt := range tests {
 		if err := os.WriteFile(path, []byte(tt.body), 0o600); err != nil {

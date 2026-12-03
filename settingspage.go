@@ -24,6 +24,7 @@ var cliCheckTimeout = 10 * time.Second // tests shorten it
 // settingsStep is one step's prompt tab and model field; Key is the config key, also used in the form fields and the ids.
 type settingsStep struct {
 	Key, Label, Agent, Prompt, Model string
+	PromptOnly                       bool // chat: a prompt tab only, no model field and not part of the agent choice
 }
 
 type settingsData struct {
@@ -42,7 +43,7 @@ type settingsData struct {
 
 // builtinPrompts are the embedded prompts by step key.
 var builtinPrompts = map[string]string{"code_review": codeReviewPrompt, "security_review": securityReviewPrompt,
-	"architectural_review": architecturalReviewPrompt, "risk_assessment": riskPrompt, "reconciliation": reconciliationPrompt}
+	"architectural_review": architecturalReviewPrompt, "risk_assessment": riskPrompt, "reconciliation": reconciliationPrompt, "chat": chatPrompt}
 
 // settingsData shows the current config; agent, repos, skillsDir, and prompts and models (by step key) replace its
 // values when not nil, for a re-render of the user's input.
@@ -50,11 +51,12 @@ func (h *configHolder) settingsData(first bool, agent *string, repos []string, p
 	cfg := h.get()
 	s := cfg.Steps
 	d := settingsData{First: first, Tab: "code_review", Repos: cfg.Repositories, ConfigPath: h.path, SkillsDir: cfg.skillsDirRaw, Steps: []settingsStep{
-		{"code_review", "Code review", s.CodeReview.Agent, s.CodeReview.Prompt, s.CodeReview.Model},
-		{"security_review", "Security review", s.SecurityReview.Agent, s.SecurityReview.Prompt, s.SecurityReview.Model},
-		{"architectural_review", "Architectural review", s.ArchitecturalReview.Agent, s.ArchitecturalReview.Prompt, s.ArchitecturalReview.Model},
-		{"risk_assessment", "Risk assessment", s.RiskAssessment.Agent, s.RiskAssessment.Prompt, s.RiskAssessment.Model},
-		{"reconciliation", "Reconciliation", s.Reconciliation.Agent, s.Reconciliation.Prompt, s.Reconciliation.Model},
+		{Key: "code_review", Label: "Code review", Agent: s.CodeReview.Agent, Prompt: s.CodeReview.Prompt, Model: s.CodeReview.Model},
+		{Key: "security_review", Label: "Security review", Agent: s.SecurityReview.Agent, Prompt: s.SecurityReview.Prompt, Model: s.SecurityReview.Model},
+		{Key: "architectural_review", Label: "Architectural review", Agent: s.ArchitecturalReview.Agent, Prompt: s.ArchitecturalReview.Prompt, Model: s.ArchitecturalReview.Model},
+		{Key: "risk_assessment", Label: "Risk assessment", Agent: s.RiskAssessment.Agent, Prompt: s.RiskAssessment.Prompt, Model: s.RiskAssessment.Model},
+		{Key: "reconciliation", Label: "Reconciliation", Agent: s.Reconciliation.Agent, Prompt: s.Reconciliation.Prompt, Model: s.Reconciliation.Model},
+		{Key: "chat", Label: "Chat", Prompt: s.Chat.Prompt, PromptOnly: true},
 	}}
 	if a := s.CodeReview.Agent; a == s.SecurityReview.Agent && a == s.ArchitecturalReview.Agent && a == s.RiskAssessment.Agent &&
 		a == s.Reconciliation.Agent {
@@ -190,7 +192,8 @@ func registerSettings(mux *http.ServeMux, ch *configHolder) {
 			CodeReviewModel: r.PostFormValue("model_code_review"), SecurityReviewModel: r.PostFormValue("model_security_review"),
 			RiskAssessmentModel: r.PostFormValue("model_risk_assessment"),
 			Reconciliation:      r.PostFormValue("prompt_reconciliation"), ReconciliationModel: r.PostFormValue("model_reconciliation"),
-			ArchitecturalReview: r.PostFormValue("prompt_architectural_review"), ArchitecturalReviewModel: r.PostFormValue("model_architectural_review")}
+			ArchitecturalReview: r.PostFormValue("prompt_architectural_review"), ArchitecturalReviewModel: r.PostFormValue("model_architectural_review"),
+			Chat: r.PostFormValue("prompt_chat")}
 		_, err := ch.saveAndApply(r.Context(), in)
 		if err == nil {
 			seeOther(w, r, "/")
@@ -204,7 +207,7 @@ func registerSettings(mux *http.ServeMux, ch *configHolder) {
 		}
 		d := ch.settingsData(r.PostFormValue("first") == "1", &agent, repos,
 			map[string]string{"code_review": in.CodeReview, "security_review": in.SecurityReview, "architectural_review": in.ArchitecturalReview,
-				"risk_assessment": in.RiskAssessment, "reconciliation": in.Reconciliation},
+				"risk_assessment": in.RiskAssessment, "reconciliation": in.Reconciliation, "chat": in.Chat},
 			map[string]string{"code_review": in.CodeReviewModel, "security_review": in.SecurityReviewModel, "architectural_review": in.ArchitecturalReviewModel,
 				"risk_assessment": in.RiskAssessmentModel, "reconciliation": in.ReconciliationModel},
 			&in.SkillsDir)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -37,6 +39,8 @@ var (
 	findingsSchema string
 	//go:embed prompts/code-review.schema.json
 	codeReviewSchema string // findingsSchema plus a required summary
+	//go:embed prompts/chat.md
+	chatPrompt string
 )
 
 // strippedEnv lists variables that would give an agent GitHub credentials.
@@ -222,28 +226,85 @@ func runAgent(ctx context.Context, agent, input, dir, tmp, step string, areas []
 			}
 			tools, extra = "Read,Grep,Glob,Skill", []string{"--plugin-dir", plug, "--add-dir", filepath.Join(plug, "skills"), "--settings", skillsSettings}
 		}
-		args = append(append([]string{"-p", "--restricted", "--tools", tools, "--strict-mcp-config", "--permission-prompts", "none"}, extra...),
+		args = append(append(claudeFlags(tools), extra...),
 			"--model", stepModel(agent, model), "--output-format", "json", "--json-schema", schema)
 	case "codex":
 		schemaFile := filepath.Join(tmp, schemaName)
 		if err := os.WriteFile(schemaFile, []byte(schema), 0o600); err != nil {
 			return fail(errOther, err)
 		}
-		args = []string{"exec", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"}
-		if model != "" {
-			args = append(args, "-m", model)
-		}
-		args = append(args,
-			// project_doc_max_bytes=0: the checkout's AGENTS.md is PR author text, never project instructions.
-			"-c", "shell_environment_policy.inherit=core", "-c", "project_doc_max_bytes=0", "--color", "never", "-C", dir,
-			"--output-schema", schemaFile, "-o", outFile, "--json", "-")
+		args = append(append([]string{"exec", "--sandbox", "read-only", "--ephemeral"}, codexFlags(model)...),
+			"--color", "never", "-C", dir, "--output-schema", schemaFile, "-o", outFile, "--json", "-")
 	default:
 		return fail(errNotFound, fmt.Errorf("unknown agent %q", agent))
 	}
-	if _, err := exec.LookPath(agent); err != nil {
-		return fail(errNotFound, fmt.Errorf("%s not found in PATH", agent))
+	p, err := runProcess(ctx, agent, args, input, dir)
+	if ctx.Err() != nil {
+		return stepResult{}, ctx.Err()
+	}
+	u = p.usage
+	if kind, err := p.failure(err); err != nil {
+		return fail(kind, err)
 	}
 
+	var data []byte
+	if agent == "claude" {
+		if p.envErr != nil {
+			return fail(errBadOutput, badOutput("%v", p.envErr))
+		}
+		if len(p.envelope.StructuredOutput) == 0 || string(p.envelope.StructuredOutput) == "null" {
+			return fail(errBadOutput, badOutput("claude returned no structured_output"))
+		}
+		data = p.envelope.StructuredOutput
+	} else if data, err = os.ReadFile(outFile); err != nil || len(bytes.TrimSpace(data)) == 0 {
+		return fail(errBadOutput, badOutput("codex wrote no output file"))
+	}
+	res, err := parse(data)
+	if err != nil {
+		return fail(errBadOutput, err)
+	}
+	res.Usage = u
+	return res, nil
+}
+
+// claudeFlags are the restriction flags every claude call gets, review and chat alike, with the tools it may use.
+func claudeFlags(tools string) []string {
+	return []string{"-p", "--restricted", "--tools", tools, "--strict-mcp-config", "--permission-prompts", "none"}
+}
+
+// codexFlags are the restriction flags every codex call gets after its subcommand and sandbox flag, review and
+// chat alike: the model when set, then extra, then the config overrides.
+func codexFlags(model string, extra ...string) []string {
+	args := []string{"--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"}
+	if model != "" {
+		args = append(args, "-m", model)
+	}
+	// project_doc_max_bytes=0: the checkout's AGENTS.md is PR author text, never project instructions.
+	return append(append(args, extra...), "-c", "shell_environment_policy.inherit=core", "-c", "project_doc_max_bytes=0")
+}
+
+// agentProcess is what one agent CLI run left: claude's parsed JSON envelope, codex's events, the usage and stderr.
+type agentProcess struct {
+	agent    string
+	stderr   cappedBuffer
+	events   codexEvents
+	envelope struct {
+		IsError          bool            `json:"is_error"`
+		Result           string          `json:"result"`
+		StructuredOutput json.RawMessage `json:"structured_output"`
+	}
+	envErr error       // claude: the envelope did not parse
+	usage  *agentUsage // nil until the agent's final report is read
+}
+
+// runProcess runs agent with args and input in dir, with the GitHub variables stripped from its environment,
+// in its own process group that is killed when ctx is done, and with its output capped. The error is the
+// process's; callers check ctx first.
+func runProcess(ctx context.Context, agent string, args []string, input, dir string) (*agentProcess, error) {
+	p := &agentProcess{agent: agent}
+	if _, err := exec.LookPath(agent); err != nil {
+		return p, notFoundError{fmt.Errorf("%s not found in PATH", agent)}
+	}
 	cmd := exec.CommandContext(ctx, agent, args...)
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(input)
@@ -251,11 +312,10 @@ func runAgent(ctx context.Context, agent, input, dir, tmp, step string, areas []
 		k, _, _ := strings.Cut(kv, "=")
 		return slices.Contains(strippedEnv, k)
 	})
-	var stdout, stderr cappedBuffer
-	var events codexEvents
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	var stdout cappedBuffer
+	cmd.Stdout, cmd.Stderr = &stdout, &p.stderr
 	if agent == "codex" {
-		cmd.Stdout = &events // its JSONL can exceed maxAgentOutput, and the usage comes last
+		cmd.Stdout = &p.events // its JSONL can exceed maxAgentOutput, and the usage comes last
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
@@ -271,64 +331,145 @@ func runAgent(ctx context.Context, agent, input, dir, tmp, step string, areas []
 	}
 	cmd.WaitDelay = agentWaitDelay
 	err := cmd.Run()
-	if ctx.Err() != nil {
-		return stepResult{}, ctx.Err()
-	}
-
-	var envelope struct {
-		IsError          bool            `json:"is_error"`
-		Result           string          `json:"result"`
-		StructuredOutput json.RawMessage `json:"structured_output"`
-	}
-	var envErr error
 	if agent == "claude" {
-		if envErr = json.Unmarshal(stdout.Bytes(), &envelope); envErr == nil {
-			u = claudeUsage(stdout.Bytes())
+		if p.envErr = json.Unmarshal(stdout.Bytes(), &p.envelope); p.envErr == nil {
+			p.usage = claudeUsage(stdout.Bytes())
 		}
 	} else {
-		events.flush()
-		u = events.usage
+		p.events.flush()
+		p.usage = p.events.usage
 	}
-	if agent == "claude" && envErr == nil && envelope.IsError {
-		if envelope.Result == "" {
-			return fail(errAgentError, errors.New("claude reported an error"))
-		}
-		return fail(errAgentError, errors.New(envelope.Result))
-	}
-	if err != nil {
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) {
-			return fail(errOther, fmt.Errorf("%s: %w", agent, err))
-		}
-		msg := fmt.Sprintf("%s exited with status %d", agent, exitErr.ExitCode())
-		tail := []rune(strings.TrimSpace(stderr.String()))
-		if len(tail) == 0 {
-			tail = []rune(events.failure)
-		}
-		if len(tail) > 0 {
-			msg += ": " + string(tail[max(0, len(tail)-250):]) // the caller cuts reasons to 300 characters
-		}
-		return fail(errExit, errors.New(msg))
-	}
+	return p, err
+}
 
-	var data []byte
+// notFoundError is runProcess's error for an agent missing from PATH.
+type notFoundError struct{ error }
+
+// failure returns the kind and error of a run that failed with err, runProcess's error: a missing agent, a claude
+// is_error envelope or a non-zero exit. It returns no error when the process succeeded.
+func (p *agentProcess) failure(err error) (string, error) {
+	if nf, ok := err.(notFoundError); ok {
+		return errNotFound, nf.error
+	}
+	if p.agent == "claude" && p.envErr == nil && p.envelope.IsError {
+		if p.envelope.Result == "" {
+			return errAgentError, errors.New("claude reported an error")
+		}
+		return errAgentError, errors.New(p.envelope.Result)
+	}
+	if err == nil {
+		return "", nil
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return errOther, fmt.Errorf("%s: %w", p.agent, err)
+	}
+	msg := fmt.Sprintf("%s exited with status %d", p.agent, exitErr.ExitCode())
+	tail := []rune(strings.TrimSpace(p.stderr.String()))
+	if len(tail) == 0 {
+		tail = []rune(p.events.failure)
+	}
+	if len(tail) > 0 {
+		msg += ": " + string(tail[max(0, len(tail)-250):]) // the caller cuts reasons to 300 characters
+	}
+	return errExit, errors.New(msg)
+}
+
+const maxAnswer = 20000 // characters kept of a chat answer
+
+// errNoAnswer is the error of a chat answer that is empty or unreadable.
+var errNoAnswer = errors.New("The agent returned no answer")
+
+// cliSessionRe is what a CLI session id may look like: it goes into a transcript glob and onto the command line.
+var cliSessionRe = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z_-]{0,127}$`)
+
+// runChat asks agent one chat question: input on stdin, in dir, the checkout, with tmp the chat's temp dir.
+// first starts the CLI session: claude with sessionID, a new UUID the caller picks; codex returns its thread id.
+// A later question resumes sessionID. It returns the answer (cut to maxAnswer characters), the session id, the
+// usage, and on failure the error kind. The restriction flags are the review steps'; codex runs without --ephemeral
+// so it can resume, and no schema, Skill tool or plugin is used.
+func runChat(ctx context.Context, agent, model, sessionID string, first bool, input, dir, tmp string) (answer, id string, u *agentUsage, kind string, err error) {
+	id = sessionID
+	outFile := filepath.Join(tmp, "chat.out.txt")
+	var args []string
+	switch agent {
+	case "claude":
+		args = append(claudeFlags("Read,Grep,Glob"), "--model", stepModel(agent, model), "--output-format", "json", "--resume", id)
+		if first {
+			args[len(args)-2] = "--session-id"
+		}
+	case "codex":
+		if first {
+			args = append(append([]string{"exec", "--sandbox", "read-only"}, codexFlags(model)...),
+				"--color", "never", "-C", dir, "-o", outFile, "--json", "-")
+		} else { // exec resume has no --sandbox, -C or --color: the sandbox is set by -c and the directory is cmd.Dir
+			args = append(append([]string{"exec", "resume"}, codexFlags(model, "-c", `sandbox_mode="read-only"`)...),
+				"-o", outFile, "--json", id, "-")
+		}
+		if err := os.Remove(outFile); err != nil && !errors.Is(err, fs.ErrNotExist) { // never read an earlier answer
+			return "", id, nil, errOther, err
+		}
+	default:
+		return "", id, nil, errNotFound, fmt.Errorf("unknown agent %q", agent)
+	}
+	p, err := runProcess(ctx, agent, args, input, dir)
+	if agent == "codex" && first { // before the ctx check, so a cancelled first answer still returns its transcript's id
+		id = ""
+		if cliSessionRe.MatchString(p.events.thread) {
+			id = p.events.thread
+		}
+	}
+	if ctx.Err() != nil {
+		return "", id, nil, "", ctx.Err()
+	}
+	if kind, err := p.failure(err); err != nil {
+		return "", id, p.usage, kind, err
+	}
 	if agent == "claude" {
-		if envErr != nil {
-			return fail(errBadOutput, badOutput("%v", envErr))
+		if p.envErr == nil {
+			answer = p.envelope.Result
 		}
-		if len(envelope.StructuredOutput) == 0 || string(envelope.StructuredOutput) == "null" {
-			return fail(errBadOutput, badOutput("claude returned no structured_output"))
+	} else if agent == "codex" && first && id == "" {
+		return "", id, p.usage, errBadOutput, errNoAnswer
+	} else if b, err := os.ReadFile(outFile); err == nil {
+		answer = string(b)
+	}
+	answer = cutRunes(strings.TrimSpace(strings.ToValidUTF8(answer, "")), maxAnswer)
+	if answer == "" {
+		return "", id, p.usage, errBadOutput, errNoAnswer
+	}
+	return answer, id, p.usage, "", nil
+}
+
+// deleteTranscript removes the transcript agent saved for CLI session id under the user's claude or codex
+// directory, matched by the exact id. Best effort: errors go to stderr.
+func deleteTranscript(agent, id string) {
+	if !cliSessionRe.MatchString(id) {
+		return
+	}
+	home, _ := os.UserHomeDir()
+	var files, dirs []string
+	switch agent {
+	case "claude":
+		base := cmp.Or(os.Getenv("CLAUDE_CONFIG_DIR"), filepath.Join(home, ".claude"))
+		files, _ = filepath.Glob(filepath.Join(base, "projects", "*", id+".jsonl"))
+		dirs, _ = filepath.Glob(filepath.Join(base, "projects", "*", id))
+	case "codex":
+		base := cmp.Or(os.Getenv("CODEX_HOME"), filepath.Join(home, ".codex"))
+		files, _ = filepath.Glob(filepath.Join(base, "sessions", "*", "*", "*", "rollout-*-"+id+".jsonl"))
+	}
+	for _, f := range files {
+		if err := os.Remove(f); err != nil {
+			fmt.Fprintln(os.Stderr, "chat transcript:", err)
 		}
-		data = envelope.StructuredOutput
-	} else if data, err = os.ReadFile(outFile); err != nil || len(bytes.TrimSpace(data)) == 0 {
-		return fail(errBadOutput, badOutput("codex wrote no output file"))
 	}
-	res, err := parse(data)
-	if err != nil {
-		return fail(errBadOutput, err)
+	for _, d := range dirs {
+		if fi, err := os.Lstat(d); err == nil && fi.IsDir() {
+			if err := os.RemoveAll(d); err != nil {
+				fmt.Fprintln(os.Stderr, "chat transcript:", err)
+			}
+		}
 	}
-	res.Usage = u
-	return res, nil
 }
 
 // skillsSettings turns off the CLI's bundled skills and blocks plugin-authoring, the one that stays callable,
@@ -389,13 +530,15 @@ func claudeUsage(envelope []byte) *agentUsage {
 const maxEventLine = 64 << 10 // bytes of one codex JSONL line; longer lines are discarded unparsed
 
 // codexEvents is codex's --json stdout: it reads complete lines and keeps, in bounded memory, the usage
-// summed over turn.completed events and the message of the last turn.failed or top-level error event.
+// summed over turn.completed events, the thread id of thread.started and the message of the last turn.failed
+// or top-level error event.
 // Other events, including item.completed warning items of type error, are ignored.
 type codexEvents struct {
 	line    []byte
 	skip    bool        // the current line is over maxEventLine
 	usage   *agentUsage // nil until a turn.completed event
 	failure string      // at most maxReason characters
+	thread  string      // the thread_id of the thread.started event
 }
 
 func (c *codexEvents) Write(p []byte) (int, error) {
@@ -440,8 +583,9 @@ func (c *codexEvents) event(line []byte) {
 			CacheWriteInputTokens int64 `json:"cache_write_input_tokens"`
 			OutputTokens          int64 `json:"output_tokens"`
 		} `json:"usage"`
-		Message string `json:"message"` // of an error event
-		Error   struct {
+		ThreadID string `json:"thread_id"` // of a thread.started event
+		Message  string `json:"message"`   // of an error event
+		Error    struct {
 			Message string `json:"message"`
 		} `json:"error"` // of a turn.failed event
 	}
@@ -455,6 +599,8 @@ func (c *codexEvents) event(line []byte) {
 		c.usage.Turns++
 		c.usage.add(t)
 		c.usage.Models[0].add(t)
+	case "thread.started":
+		c.thread = e.ThreadID
 	case "turn.failed":
 		c.failure = cutRunes(e.Error.Message, maxReason)
 	case "error":

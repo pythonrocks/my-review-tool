@@ -141,6 +141,7 @@ type settingsInput struct {
 	RiskAssessmentModel                           string
 	Reconciliation, ReconciliationModel           string // the reconciliation step's prompt and model
 	ArchitecturalReview, ArchitecturalReviewModel string // the architectural review step's prompt and model
+	Chat                                          string // the chat prompt; chat has no agent or model of its own
 }
 
 // fieldError is a save error about one form field ("skills_dir" or "model_<step>"), shown next to that field.
@@ -153,7 +154,8 @@ func (e fieldError) Error() string { return e.Err.Error() }
 
 // save validates in, then writes the changed prompt files and the config, each through a temp file and a
 // rename, and returns the new config. Nothing is written unless everything, the resulting config included,
-// is valid. Keys other than repositories, skills_dir and the steps' agent, prompt_file and model are kept as they are.
+// is valid. Keys other than repositories, skills_dir and the steps' agent, prompt_file and model (only prompt_file
+// for chat) are kept as they are.
 // The caller holds saveMu (saveAndApply).
 func (h *configHolder) save(ctx context.Context, in settingsInput) (config, error) {
 	cur, path := h.get(), h.path
@@ -193,6 +195,7 @@ func (h *configHolder) save(ctx context.Context, in settingsInput) (config, erro
 		key, file, text, builtin, model string
 		cur                             stepConfig
 		promptFile                      string
+		promptOnly                      bool // chat: no agent or model
 	}{
 		{key: "code_review", file: "code-review", text: in.CodeReview, builtin: codeReviewPrompt, model: in.CodeReviewModel, cur: cur.Steps.CodeReview},
 		{key: "security_review", file: "security-review", text: in.SecurityReview, builtin: securityReviewPrompt, model: in.SecurityReviewModel, cur: cur.Steps.SecurityReview},
@@ -200,6 +203,7 @@ func (h *configHolder) save(ctx context.Context, in settingsInput) (config, erro
 			cur: cur.Steps.ArchitecturalReview},
 		{key: "risk_assessment", file: "risk-assessment", text: in.RiskAssessment, builtin: riskPrompt, model: in.RiskAssessmentModel, cur: cur.Steps.RiskAssessment},
 		{key: "reconciliation", file: "reconciliation", text: in.Reconciliation, builtin: reconciliationPrompt, model: in.ReconciliationModel, cur: cur.Steps.Reconciliation},
+		{key: "chat", file: "chat", text: in.Chat, builtin: chatPrompt, cur: stepConfig{PromptFile: cur.Steps.Chat.PromptFile, Prompt: cur.Steps.Chat.Prompt}, promptOnly: true},
 	}
 	pending := map[string][]byte{} // new prompt files by relative path
 	for i := range steps {
@@ -261,11 +265,13 @@ func (h *configHolder) save(ctx context.Context, in settingsInput) (config, erro
 		if m == nil {
 			m = map[string]json.RawMessage{}
 		}
-		if in.Agent != "" {
+		if in.Agent != "" && !s.promptOnly {
 			m["agent"] = mustJSON(in.Agent)
 		}
 		m["prompt_file"] = mustJSON(s.promptFile)
-		m["model"] = mustJSON(s.model)
+		if !s.promptOnly {
+			m["model"] = mustJSON(s.model)
+		}
 		stepsRaw[s.key] = mustJSON(m)
 	}
 	top["steps"] = mustJSON(stepsRaw)

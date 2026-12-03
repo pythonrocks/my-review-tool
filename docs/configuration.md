@@ -29,12 +29,12 @@ The same page is the Settings page: the app menu's **Settings…** (Cmd-,) and t
 - **Models**: one text field per step for its `model`. Empty uses the agent's default; the placeholder shows it (`opus` for Claude, `Codex default` for Codex) and follows the chosen agent, and a Claude step suggests `opus`, `sonnet`, `fable` and `haiku`. Any name the CLI accepts works, for example `sonnet` or a full model id. Switching the agent does not clear the models.
 - **Skills**: the skills folder, `skills_dir`, shown as written in the file (for example `~/review-skills`). Claude steps only; empty turns skills off. See [Skills](#skills).
 - **Repositories**: the watched repositories, each with a Remove button, and a search field with an **Add** button (both need JavaScript). Typing in the field suggests up to 20 of your repositories that contain the text (case-insensitive). The list comes from `gh api user/repos` (owned, collaborator and organization member repositories), fetched once per app session in the background on the first search; it is capped at 1,000 repositories and 60 seconds (about 17 s for 450 repositories), shows "Loading your repositories…" meanwhile, and on failure shows the reason with a Retry button. Pick a suggestion, or type `owner/name` and press Enter or **Add**: a name not in the list is checked with `gh repo view` (15 s), and the chip gets GitHub's spelling. A malformed name, a duplicate, a 101st repository or a repository that is not found is refused with a message. A repository added here is not checked again on Save.
-- **Prompts**: one tab per step (code review, security review, architectural review, risk assessment, reconciliation) with the current prompt and **Reset to default**, which puts the built-in prompt back in the text box (saved only with Save). A repository's `.myreview.json` can still override them (see [Repository policy](#repository-policy)).
+- **Prompts**: one tab per step (code review, security review, architectural review, risk assessment, reconciliation) and a **Chat** tab, each with the current prompt and **Reset to default**, which puts the built-in prompt back in the text box (saved only with Save). A repository's `.myreview.json` can still override the step prompts (see [Repository policy](#repository-policy)), but not the chat prompt. Chat has only a prompt: no model field, and the **Agent** choice does not apply to it (see [Chat](architecture.md#chat)).
 - **Save**: validates the input and on success opens the dashboard. Errors (a blank prompt, a prompt over 64 KiB or with a NUL byte, a repository that is not `owner/name` in GitHub's charset or that `gh repo view` cannot see, more than 100 repositories, a model that starts with `-` or contains whitespace, a skills folder that does not exist or is not a directory) show on the page, a model or skills folder error also under its field, with your input kept, and nothing is written.
 
-Saving writes the config file with mode 0600 through a temp file and a rename (a symlinked config is updated at its target). Only `repositories`, `skills_dir`, `steps.<step>.agent` (when an agent was chosen), `steps.<step>.prompt_file` and `steps.<step>.model` are changed; every other key, unknown ones included, is kept. The file is re-marshalled: keys come out sorted and the formatting is normalized to a 2-space indent, so hand-made layout does not survive a Save.
+Saving writes the config file with mode 0600 through a temp file and a rename (a symlinked config is updated at its target). Only `repositories`, `skills_dir`, `steps.<step>.agent` (when an agent was chosen), `steps.<step>.prompt_file`, `steps.<step>.model` and `steps.chat.prompt_file` are changed; every other key, unknown ones included, is kept. The file is re-marshalled: keys come out sorted and the formatting is normalized to a 2-space indent, so hand-made layout does not survive a Save.
 
-A prompt equal to the built-in one is saved as `prompt_file: ""`, so later built-in improvements apply. An unchanged custom prompt keeps its `prompt_file`. An edited prompt is written to `prompts/<code-review|security-review|architectural-review|risk-assessment|reconciliation>.md` next to the config file (directory 0700, file 0600) and referenced as `prompt_file`. These files stay after a Reset to default.
+A prompt equal to the built-in one is saved as `prompt_file: ""`, so later built-in improvements apply. An unchanged custom prompt keeps its `prompt_file`. An edited prompt is written to `prompts/<code-review|security-review|architectural-review|risk-assessment|reconciliation|chat>.md` next to the config file (directory 0700, file 0600) and referenced as `prompt_file`. These files stay after a Reset to default.
 
 Live apply: a Save takes effect without a restart for `repositories` and `steps`. The poller polls at once with the new repositories, and a new repository shows "loading pull requests…" under Watched repositories until its pull requests appear, within seconds after that poll; a removed repository's pull requests leave the dashboard and its queued and running reviews are cancelled, while its saved results stay on disk (re-adding it shows them again). A new agent, prompt, model or skills folder applies to the next review that starts; a running review finishes with the settings it started with. `concurrency`, `quiet_period`, `auto_review_max_age` and `skip` still need a restart.
 
@@ -50,7 +50,7 @@ Every open PR in a watched repository created within `auto_review_max_age` (defa
 | `skills_dir` | `""` | Path of a folder of skills the Claude agent may use, see [Skills](#skills); empty is off. A leading `~` is your home directory, a relative path is relative to the directory of the config file. Can be set on the Settings page |
 | `skip` | `[]` | Array of rules; a PR matching any rule is not reviewed, see [Skip rules](#skip-rules). Each rule is `{"label": "<regex>"}` (any label name of the PR), `{"title": "<regex>"}` (the PR title) or `{"author": "<regex>"}` (the author login as `gh` reports it) |
 
-`steps` has five optional entries, `code_review`, `security_review`, `architectural_review`, `risk_assessment` and `reconciliation`; other step names are ignored, and an omitted entry or field keeps its default:
+`steps` has six optional entries, `code_review`, `security_review`, `architectural_review`, `risk_assessment`, `reconciliation` and `chat`; other step names are ignored, and an omitted entry or field keeps its default:
 
 ```json
 "steps": {
@@ -58,7 +58,8 @@ Every open PR in a watched repository created within `auto_review_max_age` (defa
   "security_review":      {"agent": "claude", "prompt_file": "", "model": ""},
   "architectural_review": {"agent": "claude", "prompt_file": "", "model": ""},
   "risk_assessment":      {"agent": "claude", "prompt_file": "", "model": ""},
-  "reconciliation":       {"agent": "claude", "prompt_file": "", "model": ""}
+  "reconciliation":       {"agent": "claude", "prompt_file": "", "model": ""},
+  "chat":                 {"prompt_file": ""}
 }
 ```
 
@@ -67,6 +68,8 @@ Every open PR in a watched repository created within `auto_review_max_age` (defa
 - `agent`: `"claude"` (default) or `"codex"`, the CLI that runs the step.
 - `prompt_file`: empty (default) for the built-in prompt, or the path of your own prompt file, relative to the directory of the config file. It is read at startup and when Settings saves.
 - `model`: the model the step's agent runs with, passed as `--model <model>` to Claude or `-m <model>` to Codex. Empty or absent (default) means `opus` for a Claude step, and no flag for a Codex step, so Codex uses its own default. Any name the CLI accepts works, for example `"sonnet"`, `"haiku"` or a full model id; myReview does not check it, and an unknown name fails the step with the CLI's error. The value must not start with `-` or contain whitespace or control characters. It can be set on the Settings page. When you switch a step's agent, update or clear its `model` too: a Claude model name makes a Codex step fail with the CLI's error, and the reverse.
+
+`chat` is the prompt of the [chat with the AI reviewer](architecture.md#chat) and takes only `prompt_file` (same rules as above). The chat runs with the agent and model of the code review step of the review it is about, so `agent` or `model` there is an error, and the chat is not part of the shared agent of the other steps.
 
 > **Cost note.** Claude steps now run with `opus` when no `model` is set; before, they used the Claude CLI's built-in default. This can raise the cost of each review. Set `"model": "sonnet"` (or another model) on a step to change it.
 
@@ -80,6 +83,7 @@ Validation rules, checked in this order; the first failure prints `config <path>
 - `auto_review_max_age` is a non-negative Go duration string (`auto_review_max_age must be a non-negative duration such as "168h", got "<value>"`);
 - each `steps.<step>.agent` is `"claude"` or `"codex"` (`steps.<step>.agent must be "claude" or "codex", got "<value>"`);
 - each non-empty `steps.<step>.model` does not start with `-` and has no whitespace or control characters (`steps.<step>.model must not start with "-" or contain whitespace or control characters, got "<value>"`);
+- `steps.chat` has no `agent` or `model` (`steps.chat takes only prompt_file`);
 - each non-empty `steps.<step>.prompt_file` is readable and not empty (`steps.<step>.prompt_file: <error>`);
 - a non-empty `skills_dir` is an existing directory (`skills_dir: <error>`, for example `skills_dir: stat /x: no such file or directory` or `skills_dir: /x is not a directory`);
 - each `skip[N]` rule sets exactly one of `label`, `title` or `author` (`skip[N]: must set exactly one of "label", "title" or "author"`) to a valid Go regular expression (`skip[N].<field>: invalid regular expression "<pattern>": <error>`).
@@ -156,7 +160,7 @@ Each agent step (code review, security review, architectural review, risk assess
 
 ### Prompts
 
-The built-in prompts are [`prompts/code-review.md`](../prompts/code-review.md), [`prompts/security-review.md`](../prompts/security-review.md), [`prompts/architectural-review.md`](../prompts/architectural-review.md), [`prompts/risk-assessment.md`](../prompts/risk-assessment.md) and [`prompts/reconciliation.md`](../prompts/reconciliation.md), compiled into the binary. They define the severities and the output formats. To change one without a code change, copy it next to your config, edit it, and point `prompt_file` at the copy:
+The built-in prompts are [`prompts/code-review.md`](../prompts/code-review.md), [`prompts/security-review.md`](../prompts/security-review.md), [`prompts/architectural-review.md`](../prompts/architectural-review.md), [`prompts/risk-assessment.md`](../prompts/risk-assessment.md), [`prompts/reconciliation.md`](../prompts/reconciliation.md) and [`prompts/chat.md`](../prompts/chat.md), compiled into the binary. The step prompts define the severities and the output formats; the chat prompt has no output format (answers are plain text). To change one without a code change, copy it next to your config, edit it, and point `prompt_file` at the copy:
 
 ```sh
 cp prompts/security-review.md my-security-review.md

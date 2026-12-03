@@ -39,12 +39,12 @@
 <section class="panel" aria-labelledby="models-h">
 <h2 id="models-h">Models</h2>
 <datalist id="claude-models"><option value="opus"><option value="sonnet"><option value="fable"><option value="haiku"></datalist>
-{{range .Steps}}{{$a := or $.Agent .Agent}}{{$err := index $.FieldErrors (print "model_" .Key)}}<div class="field-row">
+{{range .Steps}}{{if not .PromptOnly}}{{$a := or $.Agent .Agent}}{{$err := index $.FieldErrors (print "model_" .Key)}}<div class="field-row">
 <label class="label" for="model-{{.Key}}">{{.Label}}</label>
 <input type="text" class="model-input" id="model-{{.Key}}" name="model_{{.Key}}" value="{{.Model}}" placeholder="{{if eq $a "codex"}}Codex default{{else}}opus{{end}}"{{if eq $a "claude"}} list="claude-models"{{end}} autocomplete="off" spellcheck="false" aria-describedby="model-{{.Key}}-error models-hint"{{if $err}} aria-invalid="true"{{end}}>
 <p id="model-{{.Key}}-error" class="field-error">{{$err}}</p>
 </div>
-{{end}}<p class="muted" id="models-hint">Empty uses the agent's default. Any name the CLI accepts, for example sonnet or a full model id.</p>
+{{end}}{{end}}<p class="muted" id="models-hint">Empty uses the agent's default. Any name the CLI accepts, for example sonnet or a full model id.</p>
 </section>
 {{$err := index .FieldErrors "skills_dir"}}<section class="panel" aria-labelledby="skills-h">
 <h2 id="skills-h">Skills</h2>
@@ -69,7 +69,7 @@
 </section>
 <section class="panel" aria-labelledby="prompts-h">
 <h2 id="prompts-h">Prompts</h2>
-<p class="muted">A repository's <code>.myreview.json</code> can still override these for that repository.</p>
+<p class="muted">A repository's <code>.myreview.json</code> can still override these for that repository, except the chat prompt.</p>
 <div class="prompt-tabs" role="tablist" aria-labelledby="prompts-h" hidden>{{range .Steps}}<button type="button" role="tab" id="tab-{{.Key}}" aria-controls="panel-{{.Key}}" aria-selected="{{if eq .Key $.Tab}}true{{else}}false{{end}}"{{if ne .Key $.Tab}} tabindex="-1"{{end}}>{{.Label}}</button>{{end}}</div>
 {{range .Steps}}<div class="prompt-panel" role="tabpanel" id="panel-{{.Key}}" aria-labelledby="tab-{{.Key}}">
 <div class="panel-head"><label class="label" for="prompt-{{.Key}}">{{.Label}}</label><button type="button" class="btn-sm btn-quiet" hx-get="/settings/prompt-default?step={{.Key}}" hx-target="#prompt-{{.Key}}" hx-swap="outerHTML">Reset to default</button></div>
@@ -81,7 +81,7 @@
 </form>
 {{end}}{{define "agent"}}<section class="panel" id="agent" aria-labelledby="agent-h"{{if .OOB}} hx-swap-oob="true"{{end}}>
 <h2 id="agent-h">Agent</h2>
-{{if .Mixed}}<p class="alert alert-info"><span>The steps use different agents: {{range $i, $s := .Steps}}{{if $i}}, {{end}}{{$s.Label}} uses {{$s.Agent}}{{end}}. Choose one to use it for every step, or choose none to keep them.</span></p>
+{{if .Mixed}}<p class="alert alert-info"><span>The steps use different agents: {{range $i, $s := .Steps}}{{if not $s.PromptOnly}}{{if $i}}, {{end}}{{$s.Label}} uses {{$s.Agent}}{{end}}{{end}}. Choose one to use it for every step, or choose none to keep them.</span></p>
 {{end}}<fieldset class="choice-list"><legend class="visually-hidden">Agent for every step</legend>
 <label class="choice"><input type="radio" name="agent" value="claude"{{if eq .Agent "claude"}} checked{{end}}><span>Claude Code</span></label>
 <label class="choice"><input type="radio" name="agent" value="codex"{{if eq .Agent "codex"}} checked{{end}}><span>Codex</span></label>
