@@ -1079,6 +1079,7 @@ type indexData struct {
 	Rows         []pullRequest        // Poll.PRs that match Filter
 	Hidden       int                  // Poll.PRs hidden by Filter
 	Chips        []filterChip         // Filter.chips()
+	AnyRequested bool                 // some Poll.PRs request my review, so an empty mine=1 list is due to other filters
 	Review       map[string]jobStatus // by prKey; missing for PRs the queue does not know yet
 	PollEvery    int                  // seconds between list refreshes: 2 while a repository is pending, 10 while loading or a visible row is queued or running, else 60
 	Pending      map[string]bool      // configured repositories not fetched yet and without an error (none while a global error shows)
@@ -1087,18 +1088,18 @@ type indexData struct {
 }
 
 // dashFilter is the dashboard filters of a GET / query; the zero value filters nothing,
-// but parseFilter of an empty query turns Hide skipped on (the default).
+// but parseFilter of an empty query turns Hide skipped and Hide drafts on (the default).
 type dashFilter struct {
-	Org, Repo, Author               string
-	Risk, Rec                       []string // sorted, deduplicated, no empty values
-	Mine, HideSkipped, HideApproved bool
+	Org, Repo, Author                           string
+	Risk, Rec                                   []string // sorted, deduplicated, no empty values
+	Mine, HideSkipped, HideDrafts, HideApproved bool
 }
 
 // recTokens maps the rec query values to recommendations.
 var recTokens = map[string]string{"human": recHuman, "automated": recAutomated}
 
 // parseFilter reads the filter parameters of an untrusted query: first value for org, repo and author,
-// every non-empty risk and rec value, and only "1" turns a boolean on. Hide skipped is on when its parameter is absent
+// every non-empty risk and rec value, and only "1" turns a boolean on. Hide skipped and Hide drafts are on when their parameter is absent
 // or any value is "1": the form sends a hidden "0" before the checkbox, so unchecked arrives as "0" alone.
 // Values are not checked; unknown ones match nothing.
 func parseFilter(v url.Values) dashFilter {
@@ -1108,7 +1109,8 @@ func parseFilter(v url.Values) dashFilter {
 		return slices.Compact(vs)
 	}
 	return dashFilter{Org: v.Get("org"), Repo: v.Get("repo"), Author: v.Get("author"), Risk: multi(v["risk"]), Rec: multi(v["rec"]),
-		Mine: v.Get("mine") == "1", HideSkipped: !v.Has("hideskipped") || slices.Contains(v["hideskipped"], "1"), HideApproved: v.Get("hideapproved") == "1"}
+		Mine: v.Get("mine") == "1", HideSkipped: !v.Has("hideskipped") || slices.Contains(v["hideskipped"], "1"),
+		HideDrafts: !v.Has("hidedrafts") || slices.Contains(v["hidedrafts"], "1"), HideApproved: v.Get("hideapproved") == "1"}
 }
 
 // query is the filter encoded as a URL query, built only from the parsed fields; empty for the default filter.
@@ -1126,6 +1128,9 @@ func (f dashFilter) query() string {
 	}
 	if !f.HideSkipped { // on is the default, so only off is written
 		v.Set("hideskipped", "0")
+	}
+	if !f.HideDrafts {
+		v.Set("hidedrafts", "0")
 	}
 	return v.Encode()
 }
@@ -1180,6 +1185,10 @@ func (f dashFilter) chips() []filterChip {
 		g.HideSkipped = false
 		add("hideskipped", "1", "Hide skipped", g)
 	}
+	if g := f; g.HideDrafts {
+		g.HideDrafts = false
+		add("hidedrafts", "1", "Hide drafts", g)
+	}
 	if g := f; g.HideApproved {
 		g.HideApproved = false
 		add("hideapproved", "1", "Hide approved", g)
@@ -1204,6 +1213,7 @@ func (f dashFilter) match(pr pullRequest, st jobStatus, known bool, login string
 		len(f.Rec) > 0 && !(done && slices.ContainsFunc(f.Rec, recOK)),
 		f.Mine && !pr.Requested,
 		f.HideSkipped && st.Status == statusSkipped,
+		f.HideDrafts && pr.Draft,
 		f.HideApproved && login != "" && slices.ContainsFunc(pr.Reviews, mine):
 		return false
 	}
@@ -1557,6 +1567,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			}
 		}
 		d.Hidden = len(snap.PRs) - len(d.Rows)
+		d.AnyRequested = slices.ContainsFunc(snap.PRs, func(pr pullRequest) bool { return pr.Requested })
 		d.PollEvery = 60
 		for _, pr := range d.Rows {
 			if st := review[prKey(pr)].Status; st == statusQueued || st == statusRunning {
