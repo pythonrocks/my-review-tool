@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.3.0](https://github.com/pythonrocks/my-review-tool/compare/v1.2.0...v1.3.0) (2026-12-04)
+
+
+### Features
+
+* add a Conversations tab to the review details page ([#29](https://github.com/pythonrocks/my-review-tool/issues/29)) ([20ce964](https://github.com/pythonrocks/my-review-tool/commit/20ce964f1a987fac9a1d5f5e9ef8bbdd0ba0b61b))
+* add a Debug page behind the Show debug data setting ([#35](https://github.com/pythonrocks/my-review-tool/issues/35)) ([3770bdf](https://github.com/pythonrocks/my-review-tool/commit/3770bdf935543f50b0b79f1b1ab114cab8abeecf))
+* add a Statistics page for AI metrics ([#41](https://github.com/pythonrocks/my-review-tool/issues/41)) ([d31ecd1](https://github.com/pythonrocks/my-review-tool/commit/d31ecd15fa23e0d0024a9e9f379886f3a71b9b47))
+* add a Your reviews statistics page ([#42](https://github.com/pythonrocks/my-review-tool/issues/42)) ([9bb0d59](https://github.com/pythonrocks/my-review-tool/commit/9bb0d59c20ac02448213007d61aae2a64a9be5be))
+* add an architectural review step ([#25](https://github.com/pythonrocks/my-review-tool/issues/25)) ([5dee9a6](https://github.com/pythonrocks/my-review-tool/commit/5dee9a6b43b7146c2f74dfa8ab971b12ca743d08))
+* add charts to the Your reviews statistics page ([#43](https://github.com/pythonrocks/my-review-tool/issues/43)) ([36a0ad5](https://github.com/pythonrocks/my-review-tool/commit/36a0ad5da31ad2055843f43cc29bb5eeb1f2b59d))
+* add the AI reviewer chat backend ([#31](https://github.com/pythonrocks/my-review-tool/issues/31)) ([f7ca219](https://github.com/pythonrocks/my-review-tool/commit/f7ca219a513300343e7ef74be720851f907c00da))
+* chat with the AI reviewer from the review details page ([#32](https://github.com/pythonrocks/my-review-tool/issues/32)) ([f47f168](https://github.com/pythonrocks/my-review-tool/commit/f47f1686288c7684e4108fb786a2b8a8f2508949))
+* fetch base-branch architecture docs for review ([#24](https://github.com/pythonrocks/my-review-tool/issues/24)) ([eda7f19](https://github.com/pythonrocks/my-review-tool/commit/eda7f19fa35cdad4f6a4dd90aa57130b55e313c5))
+* hide draft pull requests on the dashboard by default ([#37](https://github.com/pythonrocks/my-review-tool/issues/37)) ([df29de6](https://github.com/pythonrocks/my-review-tool/commit/df29de6954b8b0dd8bc4c049f68f2681cc19219b))
+* hide skipped pull requests by default ([#17](https://github.com/pythonrocks/my-review-tool/issues/17)) ([e22d423](https://github.com/pythonrocks/my-review-tool/commit/e22d42300d1f13a2d304bc066f2815dde6508c32))
+* keep earlier review items and mark resolved ones via reconciliation ([#26](https://github.com/pythonrocks/my-review-tool/issues/26)) ([f5c377e](https://github.com/pythonrocks/my-review-tool/commit/f5c377e28c85c6d7f62a8b7c41e9847740077b39))
+* mark review items whose line is outside the PR diff ([#33](https://github.com/pythonrocks/my-review-tool/issues/33)) ([9c87af0](https://github.com/pythonrocks/my-review-tool/commit/9c87af0730e982b865ea470e84905c7a74671364))
+* mark suggested comments as useful or not useful ([#39](https://github.com/pythonrocks/my-review-tool/issues/39)) ([e212ecc](https://github.com/pythonrocks/my-review-tool/commit/e212ecc85b0866543481bcab163fb1c8bfcb571d))
+* record comment outcomes and usefulness in the metrics database ([#40](https://github.com/pythonrocks/my-review-tool/issues/40)) ([399289e](https://github.com/pythonrocks/my-review-tool/commit/399289ec08a573832825e8c9657a6f1cba82b8b2))
+* reload the details page when the awaited review finishes ([#20](https://github.com/pythonrocks/my-review-tool/issues/20)) ([107b1ce](https://github.com/pythonrocks/my-review-tool/commit/107b1ce45d8242acf17ba45bd97eaf0e211018de))
+* reply to the PR conversation from the Conversations tab ([#30](https://github.com/pythonrocks/my-review-tool/issues/30)) ([4e2aeee](https://github.com/pythonrocks/my-review-tool/commit/4e2aeee3c30b073296d00170df606910a950dcde))
+* show resolved earlier items on the review details page ([#28](https://github.com/pythonrocks/my-review-tool/issues/28)) ([b83cd2d](https://github.com/pythonrocks/my-review-tool/commit/b83cd2dc6e57261d4766e75bab9b125fb858ddbd))
+* show the chat question at once with a progress indicator ([#38](https://github.com/pythonrocks/my-review-tool/issues/38)) ([5968d82](https://github.com/pythonrocks/my-review-tool/commit/5968d82c336d955a0e3b30576fc1ce67cf5d5b42))
+* show the diff view's file list as a folder tree ([#27](https://github.com/pythonrocks/my-review-tool/issues/27)) ([24e9a16](https://github.com/pythonrocks/my-review-tool/commit/24e9a1698de8e5a1dc75f1d1a1c3f890ea8d108f))
+* show the review agent's skill calls on the Debug page ([#36](https://github.com/pythonrocks/my-review-tool/issues/36)) ([0860a82](https://github.com/pythonrocks/my-review-tool/commit/0860a822d97f1450e93ba31a5dde3e18900e701a))
+* show the reviewed and current head commit in the details header ([#19](https://github.com/pythonrocks/my-review-tool/issues/19)) ([5e932d9](https://github.com/pythonrocks/my-review-tool/commit/5e932d9e9d1ab1e42565cead869d0e65d8e11153))
+
+
+### Bug Fixes
+
+* post only comments outside the PR diff in the review body ([#34](https://github.com/pythonrocks/my-review-tool/issues/34)) ([65f1ac5](https://github.com/pythonrocks/my-review-tool/commit/65f1ac5858d38a0a81fc9aabfe4205880558d5ac))
+* show a newly added repository's pull requests within seconds of Save ([#18](https://github.com/pythonrocks/my-review-tool/issues/18)) ([dbb6946](https://github.com/pythonrocks/my-review-tool/commit/dbb6946b5f1e55382f9d2e9d29ee19bdba0e0136))
+
 ## [1.2.0](https://github.com/pythonrocks/my-review-tool/compare/v1.1.0...v1.2.0) (2026-11-30)
 
 
