@@ -61,7 +61,8 @@ func TestSettingsPageShowsHandEditedConfig(t *testing.T) {
 	if strings.Contains(body, `model-chat`) || strings.Contains(body, "Chat uses") {
 		t.Error("chat has a model field or is part of the agent choice")
 	}
-	if strings.Contains(body, `" checked>`) {
+	mustContain(t, body, `<input type="checkbox" name="show_debug" value="1" aria-describedby="debug-hint" checked>`)
+	if strings.Contains(body, `type="radio" name="agent" value="claude" checked`) || strings.Contains(body, `type="radio" name="agent" value="codex" checked`) {
 		t.Error("an agent is preselected although the steps are mixed")
 	}
 	if strings.Contains(body, `name="first"`) {
@@ -243,6 +244,9 @@ func settingsForm(cfg config, agent string, repos ...string) url.Values {
 		"prompt_reconciliation": {cfg.Steps.Reconciliation.Prompt}, "model_reconciliation": {cfg.Steps.Reconciliation.Model},
 		"prompt_architectural_review": {cfg.Steps.ArchitecturalReview.Prompt}, "model_architectural_review": {cfg.Steps.ArchitecturalReview.Model},
 		"prompt_chat": {cfg.Steps.Chat.Prompt}}
+	if cfg.ShowDebug {
+		v.Set("show_debug", "1")
+	}
 	return v
 }
 
@@ -483,5 +487,34 @@ func TestSettingsSaveFieldErrors(t *testing.T) {
 				t.Error("config changed")
 			}
 		})
+	}
+}
+
+func TestSettingsSaveShowDebug(t *testing.T) {
+	path := writeConfig(t, `{"repositories": ["a/b"], "concurrency": 3, "my_note": "keep"}`)
+	h, _ := holderFor(t, path)
+	if body := settingsReq(t, h, localReq(http.MethodGet, "/settings", "")).Body.String(); !strings.Contains(body,
+		`<input type="checkbox" name="show_debug" value="1" aria-describedby="debug-hint"><span>Show debug data</span>`) {
+		t.Error("Show debug data checkbox missing or checked")
+	}
+	if rec := settingsReq(t, h, localReq(http.MethodGet, "/debug", "")); rec.Code != http.StatusNotFound {
+		t.Fatalf("GET /debug before Save = %d", rec.Code)
+	}
+	v := settingsForm(h.get(), "", "a/b")
+	v.Set("show_debug", "1")
+	if rec := postSettings(t, h, v, true, appOrigin); rec.Header().Get("HX-Redirect") != "/" {
+		t.Fatalf("Save: %d %s", rec.Code, rec.Body)
+	}
+	saved := readFile(t, path)
+	if !strings.Contains(saved, `"show_debug": true`) || !strings.Contains(saved, `"my_note": "keep"`) || !strings.Contains(saved, `"concurrency": 3`) {
+		t.Errorf("saved %s", saved)
+	}
+	if rec := settingsReq(t, h, localReq(http.MethodGet, "/debug", "")); rec.Code != http.StatusOK {
+		t.Errorf("GET /debug after Save = %d, want 200 without a restart", rec.Code)
+	}
+	v.Del("show_debug") // unchecked: the browser sends no field
+	postSettings(t, h, v, true, appOrigin)
+	if h.get().ShowDebug || !strings.Contains(readFile(t, path), `"show_debug": false`) {
+		t.Error("unchecking did not turn it off")
 	}
 }

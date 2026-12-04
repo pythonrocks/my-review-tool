@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Debug — myReview</title>
+<link rel="stylesheet" href="/myreview.css">
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false}'>
+<script src="/static/debug.js" defer></script>
+<script src="/static/htmx.min.js" defer></script>
+<script src="/static/links.js" defer></script>
+<script type="module" src="/wails/runtime.js"></script>
+</head>
+<body>
+<div class="page settings">
+<a class="back-link" href="/">Back to the dashboard</a>
+<header class="app-header"><h1>Debug</h1>
+<form class="settings-link" method="post" action="/debug/clear" hx-post="/debug/clear"><button class="btn-sm btn-quiet">Clear</button></form></header>
+<section class="panel" aria-labelledby="lines-h">
+<h2 id="lines-h">Latest lines, newest first</h2>
+<p class="muted">Reload the page to see new lines.</p>
+<div class="table-scroll"><table>
+<thead><tr><th scope="col">Time</th><th scope="col">Source</th><th scope="col">Message</th></tr></thead>
+<tbody>{{range .}}<tr><td>{{.Time.Format "15:04:05"}}</td><td>{{.Source}}</td><td class="debug-text">{{.Text}}</td></tr>
+{{else}}<tr><td class="empty" colspan="3">No lines yet.</td></tr>
+{{end}}</tbody>
+</table></div>
+</section>
+</div>
+</body>
+</html>

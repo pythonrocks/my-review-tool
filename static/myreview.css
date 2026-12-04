@@ -612,6 +612,8 @@ dialog.dialog-backdrop:not([open]) { display: none; }
 
 /* — settings page — */
 .settings-link { margin-left: auto; font-size: 13px; }
+.settings-link + .settings-link { margin-left: 0; }
+td.debug-text { white-space: normal; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; }
 .settings { max-width: 860px; }
 .cli-list { list-style: none; padding: 0; display: grid; gap: var(--s3); }
 .cli-list li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); font-size: 13px; }

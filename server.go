@@ -1083,6 +1083,7 @@ type indexData struct {
 	PollEvery    int                  // seconds between list refreshes: 2 while a repository is pending, 10 while loading or a visible row is queued or running, else 60
 	Pending      map[string]bool      // configured repositories not fetched yet and without an error (none while a global error shows)
 	OOB          bool                 // the "poll" template renders the poller as an htmx out-of-band swap
+	ShowDebug    bool                 // show_debug: the header links to /debug
 }
 
 // dashFilter is the dashboard filters of a GET / query; the zero value filters nothing,
@@ -1543,7 +1544,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		review := q.statuses()
 		slices.SortFunc(snap.PRs, compareRows(review)) // snapshot returns a fresh slice
 		f := parseFilter(r.URL.Query())
-		d := indexData{Repositories: ch.get().Repositories, Poll: snap, Filter: f, Query: f.query(), Chips: f.chips(), Review: review,
+		d := indexData{Repositories: ch.get().Repositories, ShowDebug: ch.get().ShowDebug, Poll: snap, Filter: f, Query: f.query(), Chips: f.chips(), Review: review,
 			Orgs:    choices(snap.PRs, func(pr pullRequest) string { o, _, _ := strings.Cut(pr.Repo, "/"); return o }, f.Org),
 			Repos:   choices(snap.PRs, func(pr pullRequest) string { return pr.Repo }, f.Repo),
 			Authors: choices(snap.PRs, func(pr pullRequest) string { return pr.Author }, f.Author)}
@@ -2555,6 +2556,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		seeOther(w, r, to)
 	})
 	registerSettings(mux, ch)
+	registerDebug(mux, ch)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", csp)
 		w.Header().Set("Cache-Control", "no-store") // WebKit caches scheme-handler responses, so polls would never reach us

@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -76,6 +78,9 @@ func (p *poller) poll(ctx context.Context) {
 			ok, global = false, string(g)
 		case err != nil:
 			ok = false
+			if p.errs[repo] != err.Error() {
+				fmt.Fprintln(os.Stderr, "fetch "+repo+":", err)
+			}
 			p.errs[repo] = err.Error()
 		default:
 			p.prs[repo] = prs
@@ -85,6 +90,9 @@ func (p *poller) poll(ctx context.Context) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if global != "" && global != p.global {
+		fmt.Fprintln(os.Stderr, "gh:", global)
+	}
 	p.global = global
 	p.firstDone = true
 	if ok {

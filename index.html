@@ -6,6 +6,7 @@
 <title>myReview</title>
 <link rel="stylesheet" href="/myreview.css">
 <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"historyCacheSize":0,"refreshOnHistoryMiss":true}'>
+<script src="/static/debug.js" defer></script>
 <script src="/static/htmx.min.js" defer></script>
 <script src="/static/dashboard.js" defer></script>
 <script src="/static/links.js" defer></script>
@@ -15,7 +16,7 @@
 <header class="app-header">
 <h1>myReview</h1>
 {{with .Poll.Login}}<p class="signed-in">Signed in to GitHub as <strong>{{.}}</strong></p>
-{{end}}<a class="settings-link" href="/settings">Settings</a>
+{{end}}{{if .ShowDebug}}<a class="settings-link" href="/debug">Debug</a>{{end}}<a class="settings-link" href="/settings">Settings</a>
 </header>
 <div id="poll-status">{{template "status" .}}</div>
 <main id="pr-list">
