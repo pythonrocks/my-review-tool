@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Statistics — myReview</title>
+<title>{{if eq .View "reviews"}}Your reviews — {{end}}Statistics — myReview</title>
 <link rel="stylesheet" href="/myreview.css">
 <script src="/static/debug.js" defer></script>
 <script src="/static/links.js" defer></script>
@@ -11,9 +11,11 @@
 <div class="page settings">
 <a class="back-link" href="/">Back to the dashboard</a>
 <header class="app-header"><h1>Statistics</h1></header>
-<nav class="range-links" aria-label="Time range">{{range .Ranges}}<a href="/stats?range={{.Key}}"{{if eq .Key $.Range}} aria-current="page"{{end}}>{{.Key}}</a>{{end}}</nav>
+<div><nav class="range-links" aria-label="View"><a href="/stats?range={{.Range}}"{{if eq .View "ai"}} aria-current="page"{{end}}>AI</a><a href="/stats/reviews?range={{.Range}}"{{if eq .View "reviews"}} aria-current="page"{{end}}>Your reviews</a></nav></div>
+<nav class="range-links" aria-label="Time range">{{range .Ranges}}<a href="{{$.Path}}?range={{.Key}}"{{if eq .Key $.Range}} aria-current="page"{{end}}>{{.Key}}</a>{{end}}</nav>
 {{if .Msg}}<section class="panel"><p>{{.Msg}}</p></section>
-{{else if .Empty}}<section class="panel"><p>No AI activity in this range.</p></section>
+{{else if eq .View "reviews"}}{{template "reviews" .Data}}
+{{else}}{{with .Data}}{{if .Empty}}<section class="panel"><p>No AI activity in this range.</p></section>
 {{else}}<p class="stats-headline">Total cost: {{.Total.Cost}}</p>
 <section class="panel" aria-labelledby="runs-h">
 <h2 id="runs-h">Runs</h2>
@@ -47,7 +49,7 @@
 <p class="legend"><span class="swatch bar-runs"></span>Runs started</p>
 {{template "chart" .RunsChart}}
 </section>
-{{end}}</div>
+{{end}}{{end}}{{end}}</div>
 </body>
 </html>
 {{define "step"}}<tr{{if eq .Name "Total"}} class="total"{{end}}><th scope="row">{{.Name}}</th><td class="n">{{.Count}}</td><td class="n">{{.Failures}}</td><td class="n">{{ms .Avg}}</td><td class="n">{{ms .P95}}</td><td class="n">{{tok .In}}</td><td class="n">{{tok .Out}}</td><td class="n">{{tok .Cache}}</td><td class="n">{{.Cost}}</td></tr>
@@ -58,4 +60,54 @@
 {{range .XTicks}}<text class="axis" x="{{printf "%.1f" .Pos}}" y="172" text-anchor="middle">{{.Label}}</text>
 {{end}}{{$cls := .Class}}{{range .Bars}}{{if .H}}<rect class="{{$cls}}" x="{{printf "%.1f" .BX}}" y="{{printf "%.1f" .Y}}" width="{{printf "%.1f" .BW}}" height="{{printf "%.1f" .H}}"/>{{end}}<rect class="hit" x="{{printf "%.1f" .X}}" y="10" width="{{printf "%.1f" .W}}" height="146"><title>{{.Title}}</title></rect>
 {{end}}</svg>
+{{end}}
+{{define "reviews"}}{{if .Empty}}<section class="panel"><p>No reviews submitted in this range.</p></section>
+{{else}}<section class="panel" aria-labelledby="subs-h">
+<h2 id="subs-h">Reviews submitted</h2>
+<p>{{.Total}} total · {{.Approvals}} approvals · {{.Changes}} change requests · {{.Comments}} comments · {{.PRs}} PRs</p>
+</section>
+<section class="panel" aria-labelledby="speed-h">
+<h2 id="speed-h">Speed</h2>
+<p>Median time to submit {{.Median}} · p95 {{.P95}} ({{.Timed}} of {{.Total}} reviews timed)</p>
+</section>
+<section class="panel" aria-labelledby="check-h">
+<h2 id="check-h">Checking</h2>
+<p>{{.Checked}} of {{.Points}} points checked ({{.Checking}})</p>
+</section>
+<section class="panel" aria-labelledby="sugg-h">
+<h2 id="sugg-h">AI suggestions</h2>
+<div class="table-scroll"><table class="stats-table">
+<thead><tr><th scope="col">Step</th><th scope="col" class="n">Suggested</th><th scope="col" class="n">Posted unchanged</th><th scope="col" class="n">Posted after edits</th><th scope="col" class="n">Used</th></tr></thead>
+<tbody>
+{{range .Steps}}{{template "sugg" .}}{{end}}{{template "sugg" .StepTotal}}</tbody>
+</table></div>
+<p class="muted">Counted per submit by the draft's Edited flag; drafts on rows without a suggestion count too, so Used can pass 100%.</p>
+</section>
+<section class="panel" aria-labelledby="own-h">
+<h2 id="own-h">Your own input</h2>
+<p>{{.Own}} line comments · {{.Replies}} thread replies</p>
+</section>
+<section class="panel" aria-labelledby="outc-h">
+<h2 id="outc-h">Comment outcomes and usefulness</h2>
+{{if .Outcomes}}<div class="table-scroll"><table class="stats-table">
+<thead><tr><th scope="col">Step</th><th scope="col" class="n">Points</th><th scope="col" class="n">Accepted</th><th scope="col" class="n">Accepted after edits</th><th scope="col" class="n">Not accepted</th><th scope="col" class="n">👍</th><th scope="col" class="n">👎</th><th scope="col" class="n">No mark</th><th scope="col" class="n">Useful</th></tr></thead>
+<tbody>
+{{range .Outcomes}}{{template "outcome" .}}{{end}}{{template "outcome" .OutcomeTotal}}</tbody>
+</table></div>
+<p class="muted">One row per point, the latest submit wins. Compared by text, so a comment restored to the suggestion counts as accepted; this can differ from AI suggestions above.</p>
+{{else}}<p>Comment outcomes need <a href="/settings"><strong>Collect comment statistics</strong> on in Settings</a>.</p>
+{{end}}</section>
+<section class="panel" aria-labelledby="risk-h">
+<h2 id="risk-h">By risk</h2>
+<div class="table-scroll"><table class="stats-table">
+<thead><tr><th scope="col">Risk</th><th scope="col" class="n">Reviews</th><th scope="col" class="n">Median time to submit</th></tr></thead>
+<tbody>
+{{range .Risks}}<tr><th scope="row">{{.Name}}</th><td class="n">{{.Reviews}}</td><td class="n">{{.Median}}</td></tr>
+{{end}}</tbody>
+</table></div>
+</section>
+{{end}}{{end}}
+{{define "sugg"}}<tr{{if eq .Name "Total"}} class="total"{{end}}><th scope="row">{{.Name}}</th><td class="n">{{.Suggested}}</td><td class="n">{{.Accepted}}</td><td class="n">{{.Modified}}</td><td class="n">{{.Used}}</td></tr>
+{{end}}
+{{define "outcome"}}<tr{{if eq .Name "Total"}} class="total"{{end}}><th scope="row">{{.Name}}</th><td class="n">{{.Points}}</td><td class="n">{{.Accepted}}</td><td class="n">{{.Modified}}</td><td class="n">{{.NotAccepted}}</td><td class="n">{{.Useful}}</td><td class="n">{{.NotUseful}}</td><td class="n">{{.NoMark}}</td><td class="n">{{.Share}}</td></tr>
 {{end}}

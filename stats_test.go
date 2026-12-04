@@ -243,7 +243,7 @@ func TestStatsHandler(t *testing.T) {
 	}
 	for _, path := range []string{"/stats", "/stats?range=bogus"} {
 		if _, body := statsPage(t, m, path); !strings.Contains(body, `<a href="/stats?range=7d" aria-current="page">7d</a>`) ||
-			strings.Count(body, "aria-current") != 1 {
+			strings.Count(body, "aria-current") != 2 {
 			t.Errorf("%s: not 7d: %s", path, body)
 		}
 	}
@@ -283,5 +283,171 @@ func TestDashboardStatisticsLink(t *testing.T) {
 	body := get(t, config{}, "myreview.json", "/").Body.String()
 	if !strings.Contains(body, `<a class="settings-link" href="/stats">Statistics</a><a class="settings-link" href="/settings">Settings</a>`) {
 		t.Error("no Statistics link before Settings")
+	}
+}
+
+// seedReview adds a submit; secs < 0 is untimed, risk "" is NULL.
+func seedReview(t *testing.T, m *metricsDB, at time.Time, number int, event string, secs int, risk string, uncertain bool, steps ...stepCount) {
+	t.Helper()
+	r := reviewRecord{SubmittedAt: at, Repo: "o/r", Number: number, HeadSHA: "abc", Event: event, Total: 4, Checked: 3, Own: 1, Replies: 2,
+		Risk: risk, Uncertain: uncertain, Steps: steps}
+	if secs >= 0 {
+		r.OpenedAt = at.Add(-time.Duration(secs) * time.Second)
+	}
+	if err := m.insertReview(r); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReviewStatsRangeEdges(t *testing.T) {
+	for _, r := range statsRanges {
+		m := openStatsDB(t)
+		since, until := statsBounds(statsNow, r)
+		for i, at := range []time.Time{since.Add(-time.Second), since, statsNow, until} { // in: since and now
+			seedReview(t, m, at, i, "APPROVE", 60, "High", false)
+		}
+		seedReview(t, m, statsNow, 9, "COMMENT", 60, "High", true) // uncertain: never counted
+		d, err := m.reviewStats(context.Background(), statsNow, statsZone, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Total != 2 || d.Approvals != 2 || d.Comments != 0 || d.PRs != 2 {
+			t.Errorf("%s: %+v", r.Key, d)
+		}
+	}
+}
+
+func TestReviewStatsNumbers(t *testing.T) {
+	m := openStatsDB(t)
+	at := func(h int) time.Time { return statsNow.Add(-time.Duration(h) * time.Hour) }
+	cr := func(s, a, mod int) stepCount { return stepCount{"code review", s, a, mod} }
+	// timed 10, 20, 30, 40, 100 s: median 30 s, p95 rank ceil(4.75) = 5 → 100 s
+	seedReview(t, m, at(1), 1, "APPROVE", 10, "High", false, cr(4, 2, 1), stepCount{"zeta custom", 0, 1, 0})
+	seedReview(t, m, at(2), 1, "REQUEST_CHANGES", 20, "High", false, cr(2, 0, 0), stepCount{"security review", 3, 3, 0})
+	seedReview(t, m, at(3), 2, "COMMENT", 30, "Low", false)
+	seedReview(t, m, at(4), 3, "APPROVE", 40, "Medium", false)
+	seedReview(t, m, at(5), 4, "APPROVE", 100, "Odd", false)
+	seedReview(t, m, at(6), 5, "COMMENT", -1, "", false)
+	seedReview(t, m, at(1), 6, "COMMENT", 5, "Low", true, cr(9, 9, 9)) // uncertain: changes nothing
+
+	d, err := m.reviewStats(context.Background(), statsNow, statsZone, parseRange("7d"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Total != 6 || d.Approvals != 3 || d.Changes != 1 || d.Comments != 2 || d.PRs != 5 || d.Timed != 5 {
+		t.Errorf("totals %+v", d)
+	}
+	if d.Median != "30s" || d.P95 != "1m 40s" {
+		t.Errorf("median %s p95 %s", d.Median, d.P95)
+	}
+	if d.Checked != 18 || d.Points != 24 || d.Checking() != "75%" || d.Own != 6 || d.Replies != 12 {
+		t.Errorf("checking %d/%d %s own %d replies %d", d.Checked, d.Points, d.Checking(), d.Own, d.Replies)
+	}
+	var steps []string
+	for _, s := range append(d.Steps, d.StepTotal) {
+		steps = append(steps, fmt.Sprintf("%s %d %d %d %s", s.Name, s.Suggested, s.Accepted, s.Modified, s.Used()))
+	}
+	if got := strings.Join(steps, ","); got != "code review 6 2 1 50%,security review 3 3 0 100%,zeta custom 0 1 0 —,Total 9 6 1 78%" {
+		t.Errorf("steps %s", got)
+	}
+	var risks []string
+	for _, r := range d.Risks {
+		risks = append(risks, fmt.Sprintf("%s %d %s", r.Name, r.Reviews, r.Median))
+	}
+	// High: 10 and 20 → 15 s (even n); None: untimed
+	if got := strings.Join(risks, ","); got != "High 2 15s,Medium 1 40s,Low 1 30s,Odd 1 1m 40s,None 1 —" {
+		t.Errorf("risks %s", got)
+	}
+	if d.Outcomes != nil {
+		t.Errorf("outcomes without rows: %+v", d.Outcomes)
+	}
+
+	// even n overall: add a sixth timed row, 11 s → 10, 11, 20, 30, 40, 100: median (20+30)/2 = 25 s; one untimed row is "—"
+	seedReview(t, m, at(7), 7, "APPROVE", 11, "", false)
+	if d, _ = m.reviewStats(context.Background(), statsNow, statsZone, parseRange("7d")); d.Median != "25s" || d.P95 != "1m 40s" {
+		t.Errorf("even median %s p95 %s", d.Median, d.P95)
+	}
+	if d, _ = m.reviewStats(context.Background(), statsNow, statsZone, parseRange("1h")); d.Total != 1 { // at(1) is since
+		t.Errorf("1h: %+v", d)
+	}
+}
+
+func TestReviewStatsUntimedAndOutcomes(t *testing.T) {
+	m := openStatsDB(t)
+	err := m.insertReview(reviewRecord{SubmittedAt: statsNow.Add(-time.Hour), Repo: "o/r", Number: 1, HeadSHA: "abc", Event: "APPROVE", Risk: "High",
+		Outcomes: []commentOutcome{
+			{"r1", "f0", "code review", "High", true, "accepted", "useful"},
+			{"r1", "f1", "code review", "Low", true, "accepted_modified", "not_useful"},
+			{"r1", "f2", "code review", "Low", true, "not_accepted", ""},
+			{"r1", "p0", "risk assessment", "", false, "accepted", "useful"},
+			{"r1", "g0", "reconciliation", "", true, "not_accepted", ""},
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := m.reviewStats(context.Background(), statsNow, statsZone, parseRange("1d"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Median != "—" || d.P95 != "—" || d.Timed != 0 || len(d.Risks) != 1 || d.Risks[0].Median != "—" || d.Checking() != "—" {
+		t.Errorf("untimed %+v", d)
+	}
+	var rows []string
+	for _, o := range append(d.Outcomes, d.OutcomeTotal) {
+		rows = append(rows, fmt.Sprintf("%s %d %d %d %d %d %d %d %s", o.Name, o.Points, o.Accepted, o.Modified, o.NotAccepted, o.Useful, o.NotUseful, o.NoMark, o.Share()))
+	}
+	want := "code review 3 1 1 1 1 1 1 50%,risk assessment 1 1 0 0 1 0 0 100%,reconciliation 1 0 0 1 0 0 1 —,Total 5 2 1 2 2 1 2 67%"
+	if got := strings.Join(rows, ","); got != want {
+		t.Errorf("outcomes\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestReviewStatsHandler(t *testing.T) {
+	m := openStatsDB(t)
+	code, body := statsPage(t, m, "/stats/reviews?range=1h")
+	for _, want := range []string{"<p>No reviews submitted in this range.</p>", "<title>Your reviews — Statistics — myReview</title>",
+		`<a href="/stats?range=1h">AI</a><a href="/stats/reviews?range=1h" aria-current="page">Your reviews</a>`,
+		`<a href="/stats/reviews?range=1h" aria-current="page">1h</a>`, `<a href="/stats/reviews?range=90d">90d</a>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("empty: missing %q", want)
+		}
+	}
+	if code != 200 || strings.Contains(body, `href="/stats?range=90d"`) {
+		t.Errorf("empty: %d %s", code, body)
+	}
+	if _, body := statsPage(t, m, "/stats?range=1h"); !strings.Contains(body,
+		`<a href="/stats?range=1h" aria-current="page">AI</a><a href="/stats/reviews?range=1h">Your reviews</a>`) ||
+		!strings.Contains(body, "<title>Statistics — myReview</title>") {
+		t.Errorf("AI switcher: %s", body)
+	}
+
+	seedReview(t, m, time.Now().Add(-10*time.Minute), 1, "APPROVE", 90, "High", false, stepCount{"code review", 2, 1, 0})
+	code, body = statsPage(t, m, "/stats/reviews?range=1h")
+	for _, want := range []string{"1 total · 1 approvals · 0 change requests · 0 comments · 1 PRs", "Median time to submit 1m 30s · p95 1m 30s (1 of 1 reviews timed)",
+		"3 of 4 points checked (75%)", `<th scope="row">code review</th><td class="n">2</td><td class="n">1</td><td class="n">0</td><td class="n">50%</td>`,
+		"1 line comments · 2 thread replies", `<a href="/settings"><strong>Collect comment statistics</strong> on in Settings</a>`,
+		`<th scope="row">High</th><td class="n">1</td><td class="n">1m 30s</td>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if code != 200 || strings.Contains(body, "style=") || strings.Contains(body, "No reviews submitted") {
+		t.Errorf("page %d %s", code, body)
+	}
+}
+
+func TestReviewStatsUnavailable(t *testing.T) {
+	code, body := statsPage(t, nil, "/stats/reviews")
+	if code != 200 || !strings.Contains(body, "Statistics are unavailable: metrics.db could not be opened. See myreview.log.") ||
+		!strings.Contains(body, `aria-current="page">Your reviews</a>`) {
+		t.Errorf("%d %s", code, body)
+	}
+	m, err := openMetricsDB(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.close(time.Second)
+	if code, body := statsPage(t, m, "/stats/reviews"); code != 200 || !strings.Contains(body, "Could not read metrics.db.") {
+		t.Errorf("closed: %d %s", code, body)
 	}
 }
