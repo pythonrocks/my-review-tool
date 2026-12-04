@@ -1502,8 +1502,11 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			withThreads(d.Items, all, tl.Threads, pr.Repo, pr.Number, pend)
 			withThreads(d.Comments, all, tl.Threads, pr.Repo, pr.Number, pend)
 		}
+		// one deadline for the marks' diff fetch and the approval check, so the page waits at most approvedCheckTimeout
+		ctx, cancel := context.WithTimeout(r.Context(), approvedCheckTimeout)
+		defer cancel()
 		if d.View == "list" {
-			markOutside(r.Context(), pr, st, known, d.Items, d.Comments)
+			markOutside(ctx, pr, st, known, d.Items, d.Comments)
 		}
 		if known && st.Status == statusDone {
 			d.CheckedN, d.InReview = pendingCounts(slices.Concat(d.Items, d.Comments))
@@ -1514,8 +1517,6 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			d.LongSummary = strings.Count(sum, "\n") >= 2 || utf8.RuneCountInString(sum) > 240
 			d.Compact = st.Risk == "Low" && len(reasons) == 0 && d.InReview == 0
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), approvedCheckTimeout)
-		defer cancel()
 		if d.Approved, err = approved(ctx, pr.Repo, pr.Number, login, pr.HeadSHA); err != nil {
 			d.ApprovedError = err.Error()
 		}

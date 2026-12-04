@@ -791,4 +791,21 @@ func TestOutsideDiffBadge(t *testing.T) {
 	if strings.Contains(body, "outside diff") || f.files != 1 {
 		t.Errorf("moved PR: badge %v, %d files calls, want none and 1", strings.Contains(body, "outside diff"), f.files)
 	}
+
+	// a comment draft moved to an unchanged line is marked in "Your comments"; once Outdated it is not
+	h, q, _, _, _ := commentSetup(t)
+	if code, _ := addComment(h, "a.go", "6", "mine"); code != http.StatusOK {
+		t.Fatalf("add = %d", code)
+	}
+	setDraft := func(f func(*pendingDraft)) {
+		if _, err := q.pending.update("a/b#3", func(p *pendingPR) error { f(&p.Drafts[len(p.Drafts)-1]); return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setDraft(func(d *pendingDraft) { d.Line = 15 })
+	_, body = send(h, http.MethodGet, "/pr/a/b/3", nil)
+	mustContain(t, body, `<li class="group-label">Your comments</li>`, loc("a.go", 15)+badge)
+	setDraft(func(d *pendingDraft) { d.OutdatedFrom = "0123456789" })
+	_, body = send(h, http.MethodGet, "/pr/a/b/3", nil)
+	mustContain(t, body, `<span> (on 0123456)</span></span><span class="point-meta">`) // no badge after its point-loc
 }
