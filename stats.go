@@ -273,6 +273,7 @@ func bucketTitle(b bucket, loc *time.Location) string {
 // statsChart is the geometry of one bar chart in viewBox units; the template only prints it.
 type statsChart struct {
 	Class, Label string // bar class and aria-label
+	Stacked      bool   // bars are split into Segs; the SVG carries the event patterns
 	Bars         []chartBar
 	YTicks       []chartTick // gridlines above 0
 	XTicks       []chartTick
@@ -282,6 +283,30 @@ type chartBar struct {
 	X, W, Y, H float64 // the hit rect spans X, W; H 0: no bar
 	BX, BW     float64 // the bar, with a gap to its neighbours
 	Title      string
+	Segs       []chartSeg // stacked charts: the bar's parts, bottom to top
+}
+
+type chartSeg struct {
+	Class string
+	Y, H  float64
+}
+
+// stackBars splits each bar of c, drawn from the totals of parts, in proportion to its parts, bottom to top.
+func stackBars(c *statsChart, classes [3]string, parts [][3]int) {
+	c.Stacked = true
+	for i := range c.Bars {
+		b := &c.Bars[i]
+		total := parts[i][0] + parts[i][1] + parts[i][2]
+		y := b.Y + b.H
+		for k, n := range parts[i] {
+			if n == 0 || b.H == 0 {
+				continue
+			}
+			h := b.H * float64(n) / float64(total)
+			y -= h
+			b.Segs = append(b.Segs, chartSeg{classes[k], y, h})
+		}
+	}
 }
 
 type chartTick struct {
@@ -384,6 +409,11 @@ type reviewData struct {
 	Outcomes                                 []outcomeRow // nil: no review_comment_outcomes rows in the range
 	OutcomeTotal                             outcomeRow
 	Risks                                    []riskRow
+	EventChart, UsedChart                    statsChart
+
+	bucketEvents    [][3]int // per bucket: approve, request changes, comment; for tests
+	bucketSuggested []int
+	bucketUsed      []int
 }
 
 type reviewStep struct {
@@ -552,5 +582,55 @@ FROM review_comment_outcomes WHERE submitted_at >= ? AND submitted_at < ? GROUP 
 	slices.SortFunc(d.Outcomes, func(a, b outcomeRow) int {
 		return cmp.Or(cmp.Compare(stepRank(a.Name), stepRank(b.Name)), strings.Compare(a.Name, b.Name))
 	})
-	return d, nil
+	return d, d.reviewCharts(ctx, m, now, loc, r, since, until)
+}
+
+// reviewCharts reads the per-bucket sums of the counted submits and lays out the two charts.
+func (d *reviewData) reviewCharts(ctx context.Context, m *metricsDB, now time.Time, loc *time.Location, r statsRange, since, until string) error {
+	edges := buckets(now, loc, r)
+	var vals []string
+	args := []any{since, until}
+	for i, b := range edges {
+		vals = append(vals, "(?,?,?)")
+		args = append(args, i, dbTime(b.lo), dbTime(b.hi))
+	}
+	rows, err := m.ro.QueryContext(ctx, reviewRange+`, b(i, lo, hi) AS (VALUES `+strings.Join(vals, ",")+`),
+c AS (SELECT submission_id, SUM(suggested) AS sug, SUM(accepted_as_is + modified) AS used FROM review_step_counts
+  WHERE submission_id IN (SELECT id FROM s) GROUP BY submission_id)
+SELECT b.i, COALESCE(SUM(s.event = 'APPROVE'),0), COALESCE(SUM(s.event = 'REQUEST_CHANGES'),0), COALESCE(SUM(s.event = 'COMMENT'),0),
+  COALESCE(SUM(c.sug),0), COALESCE(SUM(c.used),0)
+FROM b LEFT JOIN s ON s.submitted_at >= b.lo AND s.submitted_at < b.hi LEFT JOIN c ON c.submission_id = s.id
+GROUP BY b.i ORDER BY b.i`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var titles []string
+	var totals, used []float64
+	for rows.Next() {
+		var i, sug, u int
+		var ev [3]int
+		if err := rows.Scan(&i, &ev[0], &ev[1], &ev[2], &sug, &u); err != nil {
+			return err
+		}
+		n := ev[0] + ev[1] + ev[2]
+		ai := "no AI suggestions"
+		pct := 0.0
+		if sug > 0 {
+			pct = 100 * float64(u) / float64(sug)
+			ai = fmt.Sprintf("%d of %d suggestions used (%.0f%%)", u, sug, pct)
+		}
+		d.bucketEvents, d.bucketSuggested, d.bucketUsed = append(d.bucketEvents, ev), append(d.bucketSuggested, sug), append(d.bucketUsed, u)
+		totals, used = append(totals, float64(n)), append(used, pct)
+		titles = append(titles, fmt.Sprintf("%s · %s: %d approve, %d request changes, %d comment · %s",
+			bucketTitle(edges[i], loc), plural(n, "review"), ev[0], ev[1], ev[2], ai))
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	d.EventChart = newChart("", "Reviews per bucket by event, "+r.Key, edges, loc, r, totals, 1, titles, func(v float64) string { return fmt.Sprint(int(v)) })
+	stackBars(&d.EventChart, [3]string{"ev-approve", "ev-changes", "ev-comment"}, d.bucketEvents)
+	// a share over 100% stretches the axis, as any chart scales to its largest bar
+	d.UsedChart = newChart("bar-used", "AI suggestions used per bucket, "+r.Key, edges, loc, r, used, 1, titles, func(v float64) string { return fmt.Sprintf("%.0f%%", v) })
+	return nil
 }
