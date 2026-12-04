@@ -423,7 +423,7 @@ func TestSettingsSaveArchitecturalReview(t *testing.T) {
 		t.Errorf("saved step = %v", s)
 	}
 	var input, model string
-	run := func(_ context.Context, _, in, _, _, _ string, _ []string, _, m string) (stepResult, error) {
+	run := func(_ context.Context, _, in, _, _, _ string, _ []string, _, m string, _ bool) (stepResult, error) {
 		input, model = in, m
 		return stepResult{}, nil
 	}

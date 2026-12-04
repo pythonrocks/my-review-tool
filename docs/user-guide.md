@@ -235,6 +235,7 @@ Turn on **Show debug data** in Settings to get a **Debug** link in the dashboard
 
 - `app`: what the app writes to its log file, for example a repository fetch that fails (`fetch owner/name: …`, logged when the error changes), a `gh` problem, or a review step that fails or times out (`owner/name#12 code review: failed: …`). These are kept while the setting is off too, so turning it on shows what just went wrong.
 - `ui`: JavaScript and htmx errors from the app's pages, with the page and where it happened. These are collected only while the setting is on.
+- `skill`: with a [skills folder](configuration.md#skills) set, one line per skill a Claude review step called, for example `owner/name#12 code review: skill myreview:tiny-review loaded` (or `refused`, or `no result` when the step ended first), or `owner/name#12 code review: no skill called`. These are collected only while the setting is on, and only the skill's name is kept.
 
 The page does not refresh by itself; reload it to see new lines. **Clear** empties the list. The lines are kept in memory only and are gone after a restart; the log file `myreview.log` in the data folder keeps the `app` lines. Tokens, passwords, API keys and `Authorization` headers are replaced by `[redacted]`, and no prompt, diff or finding text is logged. Turning the setting off hides the page and its link.
 

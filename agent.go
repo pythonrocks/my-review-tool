@@ -19,6 +19,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 )
 
 const (
@@ -198,7 +199,8 @@ func stepModel(agent, model string) string {
 // "reconciliation" the reconciliation schema and parser, every other step the plain findings schema. areas are the sensitive area names risk assessment may report.
 // skillsDir, when set, is copied into a per-step plugin under tmp so claude can use its skills.
 // model is the step's configured model; stepModel gives the one passed to the CLI.
-func runAgent(ctx context.Context, agent, input, dir, tmp, step string, areas []string, skillsDir, model string) (stepResult, error) {
+// watchSkills (show_debug) makes a claude run with skillsDir read stream-json and report its Skill calls.
+func runAgent(ctx context.Context, agent, input, dir, tmp, step string, areas []string, skillsDir, model string, watchSkills bool) (stepResult, error) {
 	withSummary := step == "code-review"
 	schema, schemaName, badOutput := findingsSchema, "findings.schema.json", formatError
 	parse := func(data []byte) (stepResult, error) { return parseFindings(data, dir, withSummary) }
@@ -213,7 +215,12 @@ func runAgent(ctx context.Context, agent, input, dir, tmp, step string, areas []
 		parse = func(data []byte) (stepResult, error) { return parseReconciliation(data, dir) }
 	}
 	var u *agentUsage // nil until the agent's final report is read
-	fail := func(kind string, err error) (stepResult, error) { return stepResult{Usage: u, ErrorKind: kind}, err }
+	var skills []skillCall
+	watched := false // set once a stream-json run has started
+	fail := func(kind string, err error) (stepResult, error) {
+		return stepResult{Usage: u, ErrorKind: kind, Skills: skills, SkillsWatched: watched}, err
+	}
+	stream := agent == "claude" && skillsDir != "" && watchSkills
 	var args []string
 	outFile := filepath.Join(tmp, step+".out.json")
 	switch agent {
@@ -226,8 +233,11 @@ func runAgent(ctx context.Context, agent, input, dir, tmp, step string, areas []
 			}
 			tools, extra = "Read,Grep,Glob,Skill", []string{"--plugin-dir", plug, "--add-dir", filepath.Join(plug, "skills"), "--settings", skillsSettings}
 		}
-		args = append(append(claudeFlags(tools), extra...),
-			"--model", stepModel(agent, model), "--output-format", "json", "--json-schema", schema)
+		format := []string{"--output-format", "json"}
+		if stream {
+			format = []string{"--output-format", "stream-json", "--verbose"}
+		}
+		args = append(append(append(claudeFlags(tools), extra...), "--model", stepModel(agent, model)), append(format, "--json-schema", schema)...)
 	case "codex":
 		schemaFile := filepath.Join(tmp, schemaName)
 		if err := os.WriteFile(schemaFile, []byte(schema), 0o600); err != nil {
@@ -238,8 +248,14 @@ func runAgent(ctx context.Context, agent, input, dir, tmp, step string, areas []
 	default:
 		return fail(errNotFound, fmt.Errorf("unknown agent %q", agent))
 	}
-	p, err := runProcess(ctx, agent, args, input, dir)
+	p, err := runProcess(ctx, agent, args, input, dir, stream)
+	if _, nf := err.(notFoundError); stream && !nf {
+		skills, watched = p.stream.calls, true
+	}
 	if ctx.Err() != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) { // a timeout still reports its calls; a cancel reports nothing
+			return stepResult{Skills: skills, SkillsWatched: watched}, ctx.Err()
+		}
 		return stepResult{}, ctx.Err()
 	}
 	u = p.usage
@@ -263,7 +279,7 @@ func runAgent(ctx context.Context, agent, input, dir, tmp, step string, areas []
 	if err != nil {
 		return fail(errBadOutput, err)
 	}
-	res.Usage = u
+	res.Usage, res.Skills, res.SkillsWatched = u, skills, watched
 	return res, nil
 }
 
@@ -288,6 +304,7 @@ type agentProcess struct {
 	agent    string
 	stderr   cappedBuffer
 	events   codexEvents
+	stream   claudeStream // claude stream-json runs
 	envelope struct {
 		IsError          bool            `json:"is_error"`
 		Result           string          `json:"result"`
@@ -300,7 +317,8 @@ type agentProcess struct {
 // runProcess runs agent with args and input in dir, with the GitHub variables stripped from its environment,
 // in its own process group that is killed when ctx is done, and with its output capped. The error is the
 // process's; callers check ctx first.
-func runProcess(ctx context.Context, agent string, args []string, input, dir string) (*agentProcess, error) {
+// stream reads claude's stdout as stream-json: the result event is the envelope.
+func runProcess(ctx context.Context, agent string, args []string, input, dir string, stream bool) (*agentProcess, error) {
 	p := &agentProcess{agent: agent}
 	if _, err := exec.LookPath(agent); err != nil {
 		return p, notFoundError{fmt.Errorf("%s not found in PATH", agent)}
@@ -316,6 +334,8 @@ func runProcess(ctx context.Context, agent string, args []string, input, dir str
 	cmd.Stdout, cmd.Stderr = &stdout, &p.stderr
 	if agent == "codex" {
 		cmd.Stdout = &p.events // its JSONL can exceed maxAgentOutput, and the usage comes last
+	} else if stream {
+		cmd.Stdout = &p.stream
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
@@ -332,11 +352,16 @@ func runProcess(ctx context.Context, agent string, args []string, input, dir str
 	cmd.WaitDelay = agentWaitDelay
 	err := cmd.Run()
 	if agent == "claude" {
-		if p.envErr = json.Unmarshal(stdout.Bytes(), &p.envelope); p.envErr == nil {
-			p.usage = claudeUsage(stdout.Bytes())
+		out := stdout.Bytes()
+		if stream {
+			p.stream.flush(p.stream.event)
+			out = p.stream.result
+		}
+		if p.envErr = json.Unmarshal(out, &p.envelope); p.envErr == nil {
+			p.usage = claudeUsage(out)
 		}
 	} else {
-		p.events.flush()
+		p.events.flush(p.events.event)
 		p.usage = p.events.usage
 	}
 	return p, err
@@ -412,7 +437,7 @@ func runChat(ctx context.Context, agent, model, sessionID string, first bool, in
 	default:
 		return "", id, nil, errNotFound, fmt.Errorf("unknown agent %q", agent)
 	}
-	p, err := runProcess(ctx, agent, args, input, dir)
+	p, err := runProcess(ctx, agent, args, input, dir, false)
 	if agent == "codex" && first { // before the ctx check, so a cancelled first answer still returns its transcript's id
 		id = ""
 		if cliSessionRe.MatchString(p.events.thread) {
@@ -529,49 +554,58 @@ func claudeUsage(envelope []byte) *agentUsage {
 
 const maxEventLine = 64 << 10 // bytes of one codex JSONL line; longer lines are discarded unparsed
 
-// codexEvents is codex's --json stdout: it reads complete lines and keeps, in bounded memory, the usage
-// summed over turn.completed events, the thread id of thread.started and the message of the last turn.failed
-// or top-level error event.
-// Other events, including item.completed warning items of type error, are ignored.
-type codexEvents struct {
-	line    []byte
-	skip    bool        // the current line is over maxEventLine
-	usage   *agentUsage // nil until a turn.completed event
-	failure string      // at most maxReason characters
-	thread  string      // the thread_id of the thread.started event
+// lineSplitter cuts a stream into lines and hands each complete line of at most max bytes to fn;
+// a longer line is discarded unparsed, so memory stays bounded to one line.
+type lineSplitter struct {
+	line []byte
+	skip bool // the current line is over max
 }
 
-func (c *codexEvents) Write(p []byte) (int, error) {
-	n := len(p)
+func (s *lineSplitter) write(p []byte, max int, fn func([]byte)) {
 	for len(p) > 0 {
 		i := bytes.IndexByte(p, '\n')
 		chunk := p
 		if i >= 0 {
 			chunk = p[:i]
 		}
-		if !c.skip && len(c.line)+len(chunk) > maxEventLine {
-			c.skip, c.line = true, c.line[:0]
+		if !s.skip && len(s.line)+len(chunk) > max {
+			s.skip, s.line = true, s.line[:0]
 		}
-		if !c.skip {
-			c.line = append(c.line, chunk...)
+		if !s.skip {
+			s.line = append(s.line, chunk...)
 		}
 		if i < 0 {
 			break
 		}
-		if !c.skip {
-			c.event(c.line)
+		if !s.skip {
+			fn(s.line)
 		}
-		c.line, c.skip, p = c.line[:0], false, p[i+1:]
+		s.line, s.skip, p = s.line[:0], false, p[i+1:]
 	}
-	return n, nil
 }
 
-// flush parses a last line that had no trailing newline; call it once after the process exits.
-func (c *codexEvents) flush() {
-	if !c.skip && len(c.line) > 0 {
-		c.event(c.line)
+// flush hands a last line that had no trailing newline to fn; call it once after the process exits.
+func (s *lineSplitter) flush(fn func([]byte)) {
+	if !s.skip && len(s.line) > 0 {
+		fn(s.line)
 	}
-	c.line, c.skip = c.line[:0], false
+	s.line, s.skip = s.line[:0], false
+}
+
+// codexEvents is codex's --json stdout: it reads complete lines and keeps, in bounded memory, the usage
+// summed over turn.completed events, the thread id of thread.started and the message of the last turn.failed
+// or top-level error event.
+// Other events, including item.completed warning items of type error, are ignored.
+type codexEvents struct {
+	lineSplitter
+	usage   *agentUsage // nil until a turn.completed event
+	failure string      // at most maxReason characters
+	thread  string      // the thread_id of the thread.started event
+}
+
+func (c *codexEvents) Write(p []byte) (int, error) {
+	c.write(p, maxEventLine, c.event)
+	return len(p), nil
 }
 
 func (c *codexEvents) event(line []byte) {
@@ -605,5 +639,83 @@ func (c *codexEvents) event(line []byte) {
 		c.failure = cutRunes(e.Error.Message, maxReason)
 	case "error":
 		c.failure = cutRunes(e.Message, maxReason)
+	}
+}
+
+// skillCall is one Skill tool call of a claude run: the skill's name and "loaded", "refused" or "no result".
+type skillCall struct{ Name, Outcome string }
+
+const maxSkillName = 100 // runes kept of a skill name
+
+// claudeStream is claude's stream-json stdout. It keeps the last result event, the envelope of the json
+// output, and the Skill tool calls with their outcomes. Lines over maxAgentOutput are discarded.
+type claudeStream struct {
+	lineSplitter
+	result []byte
+	calls  []skillCall
+	ids    []string // the tool_use id of each call
+}
+
+func (s *claudeStream) Write(p []byte) (int, error) {
+	s.write(p, maxAgentOutput, s.event)
+	return len(p), nil
+}
+
+func (s *claudeStream) event(line []byte) {
+	var e struct {
+		Type    string `json:"type"`
+		Message struct {
+			Content []struct {
+				Type  string `json:"type"`
+				ID    string `json:"id"`
+				Name  string `json:"name"`
+				Input struct {
+					Skill string `json:"skill"` // the only field decoded: the arguments are never read
+				} `json:"input"`
+				ToolUseID string `json:"tool_use_id"`
+				IsError   bool   `json:"is_error"`
+			} `json:"content"`
+		} `json:"message"`
+		PermissionDenials []struct {
+			ToolName  string `json:"tool_name"`
+			ToolUseID string `json:"tool_use_id"`
+		} `json:"permission_denials"`
+	}
+	_ = json.Unmarshal(line, &e) // lenient: mistyped fields stay zero
+	switch e.Type {
+	case "assistant":
+		for _, c := range e.Message.Content {
+			if c.Type == "tool_use" && c.Name == "Skill" {
+				name := cutRunes(strings.Map(func(r rune) rune {
+					if unicode.IsControl(r) {
+						return -1
+					}
+					return r
+				}, c.Input.Skill), maxSkillName)
+				s.calls, s.ids = append(s.calls, skillCall{name, "no result"}), append(s.ids, c.ID)
+			}
+		}
+	case "user":
+		for _, c := range e.Message.Content {
+			if c.Type == "tool_result" && c.IsError {
+				s.mark(c.ToolUseID, "refused")
+			} else if c.Type == "tool_result" {
+				s.mark(c.ToolUseID, "loaded")
+			}
+		}
+	case "result":
+		s.result = append(s.result[:0], line...)
+		for _, d := range e.PermissionDenials {
+			if d.ToolName == "Skill" {
+				s.mark(d.ToolUseID, "refused")
+			}
+		}
+	}
+}
+
+// mark sets the outcome of the call with tool_use id.
+func (s *claudeStream) mark(id, outcome string) {
+	if i := slices.Index(s.ids, id); id != "" && i >= 0 {
+		s.calls[i].Outcome = outcome
 	}
 }
