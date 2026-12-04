@@ -39,6 +39,9 @@ type stepResult struct {
 	ErrorKind        string      // of a failed run; runStep sets errTimeout and errCancelled
 	Agent, PromptSHA string      // set by agentStep and the risk step of newWorkflow
 	Model            string      // the requested model, stepModel; "" for codex's default
+	// Debug only: the Skill calls of a claude stream-json run, which SkillsWatched marks. Never stored.
+	Skills        []skillCall
+	SkillsWatched bool
 }
 
 // taggedFinding is a finding with the step that reported it.
@@ -68,19 +71,34 @@ type workflow struct {
 }
 
 // agentRunner is runAgent; tests replace it. areas are the sensitive area names risk assessment may report;
-// skillsDir is the config's skills_dir.
-type agentRunner func(ctx context.Context, agent, input, dir, tmp, step string, areas []string, skillsDir, model string) (stepResult, error)
+// skillsDir is the config's skills_dir; watchSkills is its show_debug.
+type agentRunner func(ctx context.Context, agent, input, dir, tmp, step string, areas []string, skillsDir, model string, watchSkills bool) (stepResult, error)
+
+// logSkills adds the skill lines of res, a run of step on pr, to the debug buffer when its calls were watched.
+func logSkills(pr pullRequest, step string, res stepResult) {
+	if !res.SkillsWatched {
+		return
+	}
+	prefix := fmt.Sprintf("%s#%d %s: ", pr.Repo, pr.Number, strings.ReplaceAll(step, "-", " "))
+	if len(res.Skills) == 0 {
+		debugAdd("skill", prefix+"no skill called")
+	}
+	for _, c := range res.Skills {
+		debugAdd("skill", prefix+"skill "+c.Name+" "+c.Outcome)
+	}
+}
 
 // agentStep is a review step that runs the agent with the prompt pick selects from the run's policy;
 // name is the filename-safe step name. docs puts the base branch docs block between the description and the diff.
-func agentStep(run agentRunner, pick func(effectivePolicy) stepConfig, name, skillsDir string, docs bool) step {
+func agentStep(run agentRunner, pick func(effectivePolicy) stepConfig, name, skillsDir string, watchSkills, docs bool) step {
 	return func(ctx context.Context, pr pullRequest, ws workspace) (stepResult, error) {
 		sc := pick(ws.Policy)
 		desc := ws.Description
 		if docs {
 			desc += "\n\n" + strings.TrimRight(ws.BaseDocs, "\n")
 		}
-		res, err := run(ctx, sc.Agent, agentInput(sc.Prompt, pr, pr.HeadSHA, desc, ws.Diff), ws.Dir, ws.Tmp, name, nil, skillsDir, sc.Model)
+		res, err := run(ctx, sc.Agent, agentInput(sc.Prompt, pr, pr.HeadSHA, desc, ws.Diff), ws.Dir, ws.Tmp, name, nil, skillsDir, sc.Model, watchSkills)
+		logSkills(pr, name, res)
 		return withStepConfig(res, sc), err
 	}
 }
@@ -104,13 +122,15 @@ func newWorkflow(cfg config, fetch func(ctx context.Context, repo string) (*poli
 	risk := func(ctx context.Context, pr pullRequest, ws workspace, findings []taggedFinding) (stepResult, error) {
 		sc := ws.Policy.RiskAssessment
 		input := riskInput(sc.Prompt, pr, pr.HeadSHA, ws.Description, ws.Diff, ws.Policy.Areas, findings)
-		res, err := run(ctx, sc.Agent, input, ws.Dir, ws.Tmp, "risk-assessment", areaNames(ws.Policy.Areas), cfg.SkillsDir, sc.Model)
+		res, err := run(ctx, sc.Agent, input, ws.Dir, ws.Tmp, "risk-assessment", areaNames(ws.Policy.Areas), cfg.SkillsDir, sc.Model, cfg.ShowDebug)
+		logSkills(pr, "risk-assessment", res)
 		return withStepConfig(res, sc), err
 	}
 	recon := func(ctx context.Context, pr pullRequest, ws workspace, items []reconciliationItem, earlier []earlierItem) (stepResult, error) {
 		sc := ws.Policy.Reconciliation
 		input := reconciliationInput(sc.Prompt, pr, pr.HeadSHA, ws.Description, ws.Diff, items, earlier)
-		res, err := run(ctx, sc.Agent, input, ws.Dir, ws.Tmp, "reconciliation", nil, cfg.SkillsDir, sc.Model)
+		res, err := run(ctx, sc.Agent, input, ws.Dir, ws.Tmp, "reconciliation", nil, cfg.SkillsDir, sc.Model, cfg.ShowDebug)
+		logSkills(pr, "reconciliation", res)
 		if err == nil {
 			res.Groups, err = mergeGroups(items, res)
 			if err == nil {
@@ -123,9 +143,9 @@ func newWorkflow(cfg config, fetch func(ctx context.Context, repo string) (*poli
 		return withStepConfig(res, sc), err
 	}
 	return workflow{pol, ghPrepare,
-		agentStep(run, func(p effectivePolicy) stepConfig { return p.CodeReview }, "code-review", cfg.SkillsDir, false),
-		agentStep(run, func(p effectivePolicy) stepConfig { return p.SecurityReview }, "security-review", cfg.SkillsDir, false),
-		agentStep(run, func(p effectivePolicy) stepConfig { return p.ArchitecturalReview }, "architectural-review", cfg.SkillsDir, true),
+		agentStep(run, func(p effectivePolicy) stepConfig { return p.CodeReview }, "code-review", cfg.SkillsDir, cfg.ShowDebug, false),
+		agentStep(run, func(p effectivePolicy) stepConfig { return p.SecurityReview }, "security-review", cfg.SkillsDir, cfg.ShowDebug, false),
+		agentStep(run, func(p effectivePolicy) stepConfig { return p.ArchitecturalReview }, "architectural-review", cfg.SkillsDir, cfg.ShowDebug, true),
 		risk, stepTimeout, recon}
 }
 

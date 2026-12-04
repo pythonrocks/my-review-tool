@@ -507,15 +507,16 @@ func TestNewWorkflowPassesStepConfig(t *testing.T) {
 	cfg.Steps.ArchitecturalReview = stepConfig{Agent: "claude", Prompt: "ARCH PROMPT", Model: "m5"}
 	cfg.Steps.RiskAssessment = stepConfig{Agent: "codex", Prompt: "RISK PROMPT", Model: "m3"}
 	cfg.Steps.Reconciliation = stepConfig{Agent: "claude", Prompt: "REC PROMPT", Model: "m4"}
-	cfg.SkillsDir = "/skills"
+	cfg.SkillsDir, cfg.ShowDebug = "/skills", true
 	type call struct {
 		agent, input, dir, tmp, step string
 		areas                        []string
 		skillsDir, model             string
+		watch                        bool
 	}
 	var got []call
-	run := func(_ context.Context, agent, input, dir, tmp, step string, areas []string, skillsDir, model string) (stepResult, error) {
-		got = append(got, call{agent, input, dir, tmp, step, areas, skillsDir, model})
+	run := func(_ context.Context, agent, input, dir, tmp, step string, areas []string, skillsDir, model string, watch bool) (stepResult, error) {
+		got = append(got, call{agent, input, dir, tmp, step, areas, skillsDir, model, watch})
 		return stepResult{Summary: "S", Findings: []finding{{Severity: "Low", File: "a.go", Description: step, Line: 1}}}, nil
 	}
 	var fetched []string
@@ -543,11 +544,11 @@ func TestNewWorkflowPassesStepConfig(t *testing.T) {
 		t.Errorf("reconciliation = %+v, %v; want f0 missing from the fake's output", res, err)
 	}
 	want := []call{
-		{"claude", agentInput("CODE PROMPT", pr, "abc", "DESC", "DIFF"), "/t/src", "/t", "code-review", nil, "/skills", "m1"},
-		{"codex", agentInput("SEC PROMPT", pr, "abc", "DESC", "DIFF"), "/t/src", "/t", "security-review", nil, "/skills", "m2"},
-		{"claude", agentInput("ARCH PROMPT", pr, "abc", "DESC\n\n## Base branch docs\nDOCS", "DIFF"), "/t/src", "/t", "architectural-review", nil, "/skills", "m5"},
-		{"codex", riskInput("RISK PROMPT", pr, "abc", "DESC", "DIFF", pol.Areas, findings), "/t/src", "/t", "risk-assessment", defaultSensitiveAreas, "/skills", "m3"},
-		{"claude", reconciliationInput("REC PROMPT", pr, "abc", "DESC", "DIFF", items, nil), "/t/src", "/t", "reconciliation", nil, "/skills", "m4"},
+		{"claude", agentInput("CODE PROMPT", pr, "abc", "DESC", "DIFF"), "/t/src", "/t", "code-review", nil, "/skills", "m1", true},
+		{"codex", agentInput("SEC PROMPT", pr, "abc", "DESC", "DIFF"), "/t/src", "/t", "security-review", nil, "/skills", "m2", true},
+		{"claude", agentInput("ARCH PROMPT", pr, "abc", "DESC\n\n## Base branch docs\nDOCS", "DIFF"), "/t/src", "/t", "architectural-review", nil, "/skills", "m5", true},
+		{"codex", riskInput("RISK PROMPT", pr, "abc", "DESC", "DIFF", pol.Areas, findings), "/t/src", "/t", "risk-assessment", defaultSensitiveAreas, "/skills", "m3", true},
+		{"claude", reconciliationInput("REC PROMPT", pr, "abc", "DESC", "DIFF", items, nil), "/t/src", "/t", "reconciliation", nil, "/skills", "m4", true},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("runner calls = %+v\nwant %+v", got, want)
@@ -583,7 +584,7 @@ func TestRunWorkflowAppliesPolicy(t *testing.T) {
 	cfg.Steps.RiskAssessment = stepConfig{Agent: "codex", Prompt: "RISK PROMPT"}
 	var mu sync.Mutex
 	got := map[string][3]string{} // step: agent, input, areas
-	run := func(_ context.Context, agent, input, _, _, step string, areas []string, _, _ string) (stepResult, error) {
+	run := func(_ context.Context, agent, input, _, _, step string, areas []string, _, _ string, _ bool) (stepResult, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		got[step] = [3]string{agent, input, strings.Join(areas, ",")}
@@ -644,7 +645,7 @@ func TestArchitecturalReviewGetsBaseDocs(t *testing.T) {
 		tree := func(context.Context, string, string) ([]treeEntry, error) { return tc.tree, nil }
 		var mu sync.Mutex
 		inputs := map[string]string{}
-		run := func(_ context.Context, _, input, _, _, step string, _ []string, _, _ string) (stepResult, error) {
+		run := func(_ context.Context, _, input, _, _, step string, _ []string, _, _ string, _ bool) (stepResult, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			inputs[step] = input

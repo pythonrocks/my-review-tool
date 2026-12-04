@@ -30,7 +30,7 @@ type reconFake struct {
 // findings and points, and the reconciliation step is rf.
 func reconWorkflow(t *testing.T, policyText string, code, sec []finding, points []pointOfInterest, rf *reconFake) workflow {
 	cfg := defaultConfig()
-	run := func(ctx context.Context, agent, input, _, _, step string, _ []string, _, model string) (stepResult, error) {
+	run := func(ctx context.Context, agent, input, _, _, step string, _ []string, _, model string, _ bool) (stepResult, error) {
 		switch step {
 		case "code-review":
 			return stepResult{Summary: "S", Findings: code}, nil
@@ -353,7 +353,7 @@ func TestRunAgentReconciliation(t *testing.T) {
 	out := `{"groups":[{"members":["f0","f1"],"file":"a.go","line":1,"title":"t","description":"d","suggested_comment":"c"}],"unchanged":[],"earlier":[]}`
 	rec := fakeAgent(t, "claude", `echo '{"structured_output":`+out+`}'`)
 	dir, tmp := t.TempDir(), t.TempDir()
-	got, err := runAgent(context.Background(), "claude", "PROMPT\n## Pull request\n", dir, tmp, "reconciliation", nil, "", "")
+	got, err := runAgent(context.Background(), "claude", "PROMPT\n## Pull request\n", dir, tmp, "reconciliation", nil, "", "", false)
 	if err != nil || len(got.Groups) != 1 || got.Groups[0].SuggestedComment != "c" || got.Unchanged == nil {
 		t.Fatalf("runAgent = %+v, %v", got, err)
 	}
@@ -365,7 +365,7 @@ func TestRunAgentReconciliation(t *testing.T) {
 	checkRecorded(t, rec, dir)
 
 	rec = fakeAgent(t, "codex", `echo '`+out+`' > "$out"`)
-	if _, err := runAgent(context.Background(), "codex", "PROMPT\n## Pull request\n", dir, tmp, "reconciliation", nil, "", "gpt-5"); err != nil {
+	if _, err := runAgent(context.Background(), "codex", "PROMPT\n## Pull request\n", dir, tmp, "reconciliation", nil, "", "gpt-5", false); err != nil {
 		t.Fatal(err)
 	}
 	args := strings.Split(strings.TrimSuffix(readFile(t, rec+"/args"), "\x00"), "\x00")
@@ -377,7 +377,7 @@ func TestRunAgentReconciliation(t *testing.T) {
 	}
 
 	fakeAgent(t, "claude", `echo '{"structured_output":{"groups":[]}}'`)
-	if res, err := runAgent(context.Background(), "claude", "x", dir, tmp, "reconciliation", nil, "", ""); err == nil ||
+	if res, err := runAgent(context.Background(), "claude", "x", dir, tmp, "reconciliation", nil, "", "", false); err == nil ||
 		err.Error() != "agent output is not in the reconciliation format: unchanged is missing" || res.ErrorKind != errBadOutput {
 		t.Errorf("bad output: %+v, %v", res, err)
 	}

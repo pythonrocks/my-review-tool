@@ -183,3 +183,4 @@ With `skills_dir` set, a Claude step can use the skills in that folder: one subf
 - The folder is copied into the run's temp directory for every Claude step, so keep it small. Symlinks inside it are not supported: a step fails with `skills_dir: …` when it finds one.
 - Use a dedicated folder. Every skill in it becomes readable and callable by the agent, and PR text can ask for any of them.
 - The skills bundled with the Claude CLI are turned off for review steps, and skills in the checkout's `.claude/skills/` are never loaded.
+- With `show_debug` on, the Debug page lists each skill a Claude step called and whether it was loaded or refused, or "no skill called"; see [Debug](user-guide.md#debug).
