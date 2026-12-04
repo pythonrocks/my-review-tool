@@ -2508,7 +2508,11 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		case err != nil: // busy or no done result
 			refuse(http.StatusConflict, err.Error())
 		default:
-			writeChat(w, http.StatusOK, newChatView(pr, turns))
+			v := newChatView(pr, turns)
+			if n := len(turns); n > 0 && turns[n-1].Error != "" {
+				v.Question = turns[n-1].Question // back in the box to resend
+			}
+			writeChat(w, http.StatusOK, v)
 		}
 	})
 	mux.HandleFunc("POST /rerun", func(w http.ResponseWriter, r *http.Request) {

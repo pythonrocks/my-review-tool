@@ -671,5 +671,9 @@ fieldset.choice-list { border: 0; padding: 0; margin: 0; min-width: 0; }
 .chat-form { display: grid; gap: var(--s3); margin-top: auto; }
 .chat-form textarea { width: 100%; resize: vertical; }
 .chat-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--s4); }
-.chat-wait { display: none; }
-.chat-wait.htmx-request { display: inline; }
+/* the live region stays in the DOM; only its text shows while the POST runs, so screen readers announce it */
+.chat-wait { margin: 0; }
+.chat-wait > span { display: none; align-items: center; gap: var(--s3); color: var(--muted); }
+.chat-wait.htmx-request > span { display: inline-flex; }
+.chat-wait > span::before { content: ""; width: 9px; height: 9px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: ur-spin 0.8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .chat-wait > span::before { animation: none; } }

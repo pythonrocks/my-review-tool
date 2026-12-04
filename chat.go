@@ -321,7 +321,7 @@ type chatView struct {
 	Number   int
 	Item     reconciliationItem // the selected item; the last turn's when none was picked
 	Turns    []chatTurn
-	Question string // a refused question, kept in the textarea
+	Question string // a refused or failed question, kept in the textarea
 	Error    string // why the question was refused
 	Open     bool   // shown; closed it is hidden but keeps its transcript
 }

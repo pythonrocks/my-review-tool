@@ -79,7 +79,49 @@
     }
   });
 
+  // chat: the question shows at once as a pending turn; the server's panel replaces it (outerHTML swap)
+  var chatPending = null, chatFocus = false;
+  document.addEventListener("htmx:beforeRequest", function (e) {
+    var form = e.detail.elt;
+    if (!form.matches || !form.matches(".chat-form")) return;
+    var ta = form.querySelector("textarea");
+    if (!ta.value.trim()) {
+      e.preventDefault(); // a blank question is not sent
+      return;
+    }
+    var li = document.createElement("li"), q = document.createElement("p");
+    li.className = "chat-pending";
+    q.className = "chat-q";
+    q.textContent = ta.value;
+    li.appendChild(q);
+    form.closest(".chat-panel").querySelector("ol.chat-turns").appendChild(li);
+    ta.value = ""; // the form values were collected at configRequest, before this event
+    chatPending = li;
+    chatFocus = true;
+  });
+  document.addEventListener("htmx:afterRequest", function (e) {
+    var li = chatPending;
+    if (!li || !e.detail.elt.matches || !e.detail.elt.matches(".chat-form")) return;
+    chatPending = null;
+    if (!li.isConnected) return; // the response replaced the panel
+    // no swap (transport failure or an unswapped status): keep the turn, mark it and give the text back
+    chatFocus = false;
+    var p = document.createElement("p"), span = document.createElement("span");
+    p.className = "alert alert-error";
+    span.textContent = "Not answered";
+    p.appendChild(span);
+    li.appendChild(p);
+    var ta = li.closest(".chat-panel").querySelector(".chat-form textarea");
+    if (ta && !ta.value) ta.value = li.querySelector(".chat-q").textContent;
+  });
+
   document.addEventListener("htmx:load", function (e) {
+    // the panel a chat POST brought in (not the GET that opens it): back to the question box
+    if (chatFocus && e.target.id === "chat-panel") {
+      chatFocus = false;
+      var ta = e.target.querySelector(".chat-form textarea");
+      if (ta) ta.focus();
+    }
     // a swap replaced current (a comment form by its comment, a comment by "deleted"): follow it
     if (current && !current.isConnected && e.target.classList && e.target.classList.contains("inline")) current = e.target;
   });

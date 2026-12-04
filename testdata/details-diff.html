@@ -250,8 +250,9 @@ sec low</textarea>
 <ol class="chat-turns">
 </ol>
 <form class="chat-form" hx-post="/pr/a/b/3/chat" hx-target="#chat-panel" hx-swap="outerHTML" hx-disabled-elt="find textarea, find button" hx-indicator="find .chat-wait"><input type="hidden" name="item" value="">
+<p class="chat-wait" aria-live="polite"><span>Reviewer is thinking…</span></p>
 <textarea name="question" rows="3" aria-label="Your question about the selected item"></textarea>
-<div class="chat-actions"><span class="chat-wait muted">Thinking…</span><button>Ask</button></div>
+<div class="chat-actions"><button>Ask</button></div>
 </form>
 </aside>
 

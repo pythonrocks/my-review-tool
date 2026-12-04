@@ -42,6 +42,10 @@ func TestChatAsk(t *testing.T) {
 	}
 	mustContain(t, body, `<aside id="chat-panel"`, "Ask the AI reviewer", `<p class="chat-a">Use &lt;b&gt;x&lt;/b&gt;`+"\nsee b.go:20</p>",
 		`<p class="chat-q">Why &lt;i&gt;?</p>`, "codex · 0 ms · cost unknown", `<input type="hidden" name="item" value="f2">`, "b.go:20")
+	// the indicator is a live region above the box; an answered question leaves the box empty
+	mustContain(t, body, `hx-disabled-elt="find textarea, find button" hx-indicator="find .chat-wait"`,
+		`<p class="chat-wait" aria-live="polite"><span>Reviewer is thinking…</span></p>
+<textarea name="question" rows="3" aria-label="Your question about the selected item"></textarea>`)
 	if strings.Contains(body, "<b>x</b>") || strings.Contains(body, " hidden>") {
 		t.Errorf("answer not escaped or panel hidden: %s", body)
 	}
@@ -141,7 +145,7 @@ func TestChatAgentErrorsRenderInPanel(t *testing.T) {
 				m.timeout = tc.timeout
 			}
 			code, body := ask(h, "f2", "Q")
-			if code != http.StatusOK || !strings.Contains(body, tc.want) {
+			if code != http.StatusOK || !strings.Contains(body, tc.want) || !strings.Contains(body, ">Q</textarea>") {
 				t.Errorf("ask = %d %s", code, body)
 			}
 			if page := pageOf(t, h); !strings.Contains(page, tc.want) {
