@@ -62,6 +62,8 @@ PRs requesting your review come first, ready PRs before drafts, then human revie
 
 Hide skipped is on by default, so skipped PRs are hidden and the line above the table shows how many are hidden. Turn it off in the filter bar or with the `Hide skipped ×` chip. Refreshes and other filter changes keep your choice; `Clear filters` turns Hide skipped back on.
 
+Hide drafts is on by default too, so draft PRs are hidden and counted in the same line. Turn it off in the filter bar or with the `Hide drafts ×` chip to see drafts with their `draft` badge; `Clear filters` turns it back on. Hiding a draft only affects the dashboard: drafts are still polled and reviewed by the usual rules.
+
 ### New commits and drafts
 
 A done or failed result is **outdated** when it was produced for an older commit than the PR's current head (as of the latest poll). An empty head from GitHub never makes a result outdated. When the queue sees a new head commit:
