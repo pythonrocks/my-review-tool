@@ -109,7 +109,7 @@ type debugTee struct {
 }
 
 func (t *debugTee) Write(p []byte) (int, error) {
-	n, err := t.w.Write(p)
+	t.w.Write(p) // a failed file write is ignored: an error would stop io.Copy and every later stderr write would block
 	rest := p
 	for {
 		i := bytes.IndexByte(rest, '\n')
@@ -120,7 +120,7 @@ func (t *debugTee) Write(p []byte) (int, error) {
 		t.partial, rest = t.partial[:0], rest[i+1:]
 	}
 	t.partial = append(t.partial, rest[:min(len(rest), max(0, debugMaxLine-len(t.partial)))]...)
-	return n, err
+	return len(p), nil
 }
 
 // hookStderr points os.Stderr at a pipe whose lines go to the old stderr (the log file) and into the buffer.

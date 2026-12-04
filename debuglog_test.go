@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -171,5 +172,21 @@ func TestDebugJSAndClear(t *testing.T) {
 	}
 	if len(debugLines()) != 0 {
 		t.Error("Clear left lines")
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+func TestDebugTeeIgnoresFileError(t *testing.T) {
+	debugClear()
+	t.Cleanup(debugClear)
+	tee := &debugTee{w: failingWriter{}}
+	if n, err := tee.Write([]byte("kept\n")); n != 5 || err != nil {
+		t.Fatalf("Write = %d, %v; want 5, nil", n, err)
+	}
+	if l := debugLines(); len(l) != 1 || l[0].Text != "kept" {
+		t.Errorf("buffer = %v", l)
 	}
 }

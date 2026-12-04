@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -231,5 +233,36 @@ func TestMarkReviewed(t *testing.T) {
 	p.poll(context.Background()) // the next poll is the source of truth
 	if got := reviews(); got != fmt.Sprint(before) {
 		t.Errorf("after poll: %s", got)
+	}
+}
+
+// TestPollLogsOnlyChangedErrors swaps the os.Stderr variable for a temp file; fd 2 is untouched.
+func TestPollLogsOnlyChangedErrors(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = f
+	t.Cleanup(func() { os.Stderr = old })
+	logged := func() string { b, _ := os.ReadFile(f.Name()); return string(b) }
+
+	fe := &fakeFetch{errs: map[string]error{"a/b": errors.New("boom")}}
+	p := newPoller([]string{"a/b"}, fe.fetch, noLogin)
+	p.poll(context.Background())
+	p.poll(context.Background())
+	if got := logged(); got != "fetch a/b: boom\n" {
+		t.Fatalf("after two same errors: %q", got)
+	}
+	fe.errs["a/b"] = errors.New("bang")
+	p.poll(context.Background())
+	if got := logged(); got != "fetch a/b: boom\nfetch a/b: bang\n" {
+		t.Fatalf("after a new error: %q", got)
+	}
+	fe.errs["a/b"] = globalError(msgGhNotLoggedIn)
+	p.poll(context.Background())
+	p.poll(context.Background())
+	if got := logged(); strings.Count(got, "gh: ") != 1 {
+		t.Errorf("global error logged %d times: %q", strings.Count(got, "gh: "), got)
 	}
 }
