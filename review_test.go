@@ -788,3 +788,30 @@ func TestReviewSubmitSplitOutside(t *testing.T) {
 		}
 	}
 }
+
+// A diff fetch that hangs past reviewTimeout sends the review unsplit with the submit's own full deadline.
+func TestReviewSubmitSlowDiff(t *testing.T) {
+	defer func(d time.Duration) { reviewTimeout = d }(reviewTimeout)
+	reviewTimeout = 50 * time.Millisecond
+	release := make(chan struct{})
+	defer close(release)
+	files := func(context.Context, string, int) ([]prFile, error) { <-release; return nil, errors.New("released") }
+	cfg, p, q, _ := doneSetup(t)
+	if err := os.MkdirAll(q.pending.dir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	fs := &fakeSubmit{fn: func(ctx context.Context) (string, error) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		return reviewURL, nil
+	}}
+	h := fresh(q, newHandler(newConfigHolder(cfg, "myreview.json"), p, q, fs.submit, notApproved, files, noContent, noThreads, noResolve))
+	include(t, h, "f0", "f2", "f4", "f5")
+	if code, body, _ := postReview(h, reviewForm(q, "COMMENT")); code != http.StatusOK || fs.count() != 1 {
+		t.Fatalf("submit = %d %q, %d calls", code, body, fs.count())
+	}
+	if rv := fs.calls[0]; len(rv.Comments) != 4 {
+		t.Errorf("submitted %+v, want all 4 comments inline", rv)
+	}
+}

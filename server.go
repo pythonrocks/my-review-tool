@@ -2039,14 +2039,18 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		}
 		rv := newReview(commit, event, sentBody, drafts)
 		rv.Replies = replies
-		// The call outlives a closed tab so its outcome is always recorded.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), reviewTimeout)
-		defer cancel()
+		// The calls outlive a closed tab so the outcome is always recorded.
 		if len(rv.Comments) > 0 { // without the diff the payload goes unsplit and the 422 retry covers it
-			if d, err := diffs.get(ctx, pr.Repo, pr.Number, commit); err == nil {
+			// its own deadline: a slow diff must not use up the submit's time and turn a no-op into "may have been posted"
+			dctx, dcancel := context.WithTimeout(context.WithoutCancel(r.Context()), reviewTimeout)
+			d, err := diffs.get(dctx, pr.Repo, pr.Number, commit)
+			dcancel()
+			if err == nil {
 				rv = rv.splitOutside(d)
 			}
 		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), reviewTimeout)
+		defer cancel()
 		u, err := submit(ctx, pr.Repo, pr.Number, rv)
 		timedOut := err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)
 		if err != nil && !timedOut {
