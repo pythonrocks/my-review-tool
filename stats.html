@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Statistics — myReview</title>
+<link rel="stylesheet" href="/myreview.css">
+<script src="/static/debug.js" defer></script>
+<script src="/static/links.js" defer></script>
+</head>
+<body>
+<div class="page settings">
+<a class="back-link" href="/">Back to the dashboard</a>
+<header class="app-header"><h1>Statistics</h1></header>
+<nav class="range-links" aria-label="Time range">{{range .Ranges}}<a href="/stats?range={{.Key}}"{{if eq .Key $.Range}} aria-current="page"{{end}}>{{.Key}}</a>{{end}}</nav>
+{{if .Msg}}<section class="panel"><p>{{.Msg}}</p></section>
+{{else if .Empty}}<section class="panel"><p>No AI activity in this range.</p></section>
+{{else}}<p class="stats-headline">Total cost: {{.Total.Cost}}</p>
+<section class="panel" aria-labelledby="runs-h">
+<h2 id="runs-h">Runs</h2>
+<p>{{.RunsTotal}} total · {{.RunsDone}} done · {{.RunsFailed}} failed · {{.RunsCancelled}} cancelled</p>
+</section>
+<section class="panel" aria-labelledby="steps-h">
+<h2 id="steps-h">Steps</h2>
+<div class="table-scroll"><table class="stats-table">
+<thead><tr><th scope="col">Step</th><th scope="col" class="n">Count</th><th scope="col" class="n">Failures</th><th scope="col" class="n">Avg time</th><th scope="col" class="n">p95 time</th><th scope="col" class="n">Tokens in</th><th scope="col" class="n">Out</th><th scope="col" class="n">Cache read + write</th><th scope="col" class="n">Cost</th></tr></thead>
+<tbody>
+{{range .Steps}}{{template "step" .}}{{end}}{{template "step" .Total}}</tbody>
+</table></div>
+</section>
+{{with .Models}}<section class="panel" aria-labelledby="models-h">
+<h2 id="models-h">By model</h2>
+<p class="muted">Review steps only; chat answers do not report models.</p>
+<div class="table-scroll"><table class="stats-table">
+<thead><tr><th scope="col">Model</th><th scope="col" class="n">Tokens in</th><th scope="col" class="n">Out</th><th scope="col" class="n">Cache read + write</th><th scope="col" class="n">Cost</th></tr></thead>
+<tbody>
+{{range .}}<tr><th scope="row">{{.Name}}</th><td class="n">{{tok .In}}</td><td class="n">{{tok .Out}}</td><td class="n">{{tok .Cache}}</td><td class="n">{{.Cost}}</td></tr>
+{{end}}</tbody>
+</table></div>
+</section>
+{{end}}<section class="panel" aria-labelledby="cost-h">
+<h2 id="cost-h">Cost per bucket</h2>
+<p class="legend"><span class="swatch bar-cost"></span>Cost, USD, priced steps and chat answers</p>
+{{template "chart" .CostChart}}
+</section>
+<section class="panel" aria-labelledby="runsc-h">
+<h2 id="runsc-h">Runs per bucket</h2>
+<p class="legend"><span class="swatch bar-runs"></span>Runs started</p>
+{{template "chart" .RunsChart}}
+</section>
+{{end}}</div>
+</body>
+</html>
+{{define "step"}}<tr{{if eq .Name "Total"}} class="total"{{end}}><th scope="row">{{.Name}}</th><td class="n">{{.Count}}</td><td class="n">{{.Failures}}</td><td class="n">{{ms .Avg}}</td><td class="n">{{ms .P95}}</td><td class="n">{{tok .In}}</td><td class="n">{{tok .Out}}</td><td class="n">{{tok .Cache}}</td><td class="n">{{.Cost}}</td></tr>
+{{end}}
+{{define "chart"}}<svg class="chart" viewBox="0 0 720 180" role="img" aria-label="{{.Label}}">
+{{range .YTicks}}<line class="grid" x1="56" x2="712" y1="{{printf "%.1f" .Pos}}" y2="{{printf "%.1f" .Pos}}"/><text class="axis" x="50" y="{{printf "%.1f" .Pos}}" text-anchor="end" dominant-baseline="middle">{{.Label}}</text>
+{{end}}<line class="axis-line" x1="56" x2="712" y1="156" y2="156"/><text class="axis" x="50" y="156" text-anchor="end" dominant-baseline="middle">0</text>
+{{range .XTicks}}<text class="axis" x="{{printf "%.1f" .Pos}}" y="172" text-anchor="middle">{{.Label}}</text>
+{{end}}{{$cls := .Class}}{{range .Bars}}{{if .H}}<rect class="{{$cls}}" x="{{printf "%.1f" .BX}}" y="{{printf "%.1f" .Y}}" width="{{printf "%.1f" .BW}}" height="{{printf "%.1f" .H}}"/>{{end}}<rect class="hit" x="{{printf "%.1f" .X}}" y="10" width="{{printf "%.1f" .W}}" height="146"><title>{{.Title}}</title></rect>
+{{end}}</svg>
+{{end}}

@@ -353,6 +353,7 @@ type reviewQueue struct {
 	record       func(runRecord)    // called once per finished or dropped run, outside mu; nil records nothing
 	recordReview func(reviewRecord) // called once per posted (or maybe posted) review; nil records nothing
 	chat         *chatManager       // the AI reviewer chat; nil in tests that do not chat
+	metrics      *metricsDB         // read by the Statistics page; nil: unavailable
 
 	mu      sync.Mutex
 	jobs    map[string]*job // by prKey

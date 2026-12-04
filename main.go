@@ -130,6 +130,7 @@ func main() {
 	q.skip = cfg.Skip
 	q.record = mdb.record
 	q.recordReview = mdb.recordReview
+	q.metrics = mdb
 	ch := newConfigHolder(cfg, configPath)
 	q.chat = newChatManager(ch.get, func(ctx context.Context, repo string) (effectivePolicy, error) {
 		p, err := ghPolicy(ctx, repo)

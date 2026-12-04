@@ -1,0 +1,354 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	_ "embed"
+	"fmt"
+	"html/template"
+	"math"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"time"
+)
+
+//go:embed stats.html
+var statsHTML string
+
+var statsTmpl = template.Must(template.New("stats").Funcs(template.FuncMap{"ms": formatMs, "tok": formatTokens}).Parse(statsHTML))
+
+// statsRange is a preset of the Statistics page: the range length and the chart bucket.
+type statsRange struct {
+	Key    string
+	dur    time.Duration
+	bucket time.Duration // sub-day buckets; 24h: local days; 7*24h: local weeks from Monday
+}
+
+const oneDay = 24 * time.Hour
+
+var statsRanges = []statsRange{
+	{"90d", 90 * oneDay, 7 * oneDay}, {"60d", 60 * oneDay, 7 * oneDay}, {"30d", 30 * oneDay, oneDay}, {"14d", 14 * oneDay, oneDay},
+	{"7d", 7 * oneDay, oneDay}, {"1d", oneDay, time.Hour}, {"12h", 12 * time.Hour, time.Hour}, {"6h", 6 * time.Hour, 30 * time.Minute},
+	{"3h", 3 * time.Hour, 15 * time.Minute}, {"1h", time.Hour, 5 * time.Minute},
+}
+
+// parseRange returns the preset named s, or 7d.
+func parseRange(s string) statsRange {
+	if i := slices.IndexFunc(statsRanges, func(r statsRange) bool { return r.Key == s }); i >= 0 {
+		return statsRanges[i]
+	}
+	return statsRanges[4]
+}
+
+// statsBounds is [since, until) for now: until is now + 1 s so rows from this second count.
+func statsBounds(now time.Time, r statsRange) (since, until time.Time) {
+	return now.Add(-r.dur), now.Add(time.Second)
+}
+
+type bucket struct{ lo, hi time.Time }
+
+// buckets splits [since, until) into r's buckets aligned to the local clock in loc; the first is clipped to
+// since and the last ends at until.
+func buckets(now time.Time, loc *time.Location, r statsRange) []bucket {
+	since, until := statsBounds(now, r)
+	var bs []bucket
+	for lo := since; lo.Before(until); {
+		hi := nextEdge(lo.In(loc), r.bucket)
+		if !hi.Before(until) {
+			hi = until
+		}
+		bs = append(bs, bucket{lo, hi})
+		lo = hi
+	}
+	return bs
+}
+
+// nextEdge is the first bucket edge after t, in t's location. Days and weeks use time.Date, so a day over a
+// DST change is 23 or 25 h long.
+func nextEdge(t time.Time, step time.Duration) time.Time {
+	y, m, d := t.Date()
+	switch step {
+	case oneDay:
+		return time.Date(y, m, d+1, 0, 0, 0, 0, t.Location())
+	case 7 * oneDay:
+		return time.Date(y, m, d+7-(int(t.Weekday())+6)%7, 0, 0, 0, 0, t.Location())
+	}
+	_, off := t.Zone()
+	s, st := t.Unix()+int64(off), int64(step/time.Second) // local wall seconds
+	return time.Unix(s-s%st+st-int64(off), 0).In(t.Location())
+}
+
+// statsRow is one row of the Steps or By model table: sums over the rows of one group.
+type statsRow struct {
+	Name            string
+	Count, Failures int
+	wallSum, P95    int64
+	In, Out, Cache  int64
+	USD             float64
+	Priced, Unknown int // rows with cost_usd set or NULL
+	chat            bool
+}
+
+func (s statsRow) Avg() int64 {
+	if s.Count == 0 {
+		return 0
+	}
+	return s.wallSum / int64(s.Count)
+}
+
+func (s statsRow) Cost() string { return costText(s.USD, s.Priced, s.Unknown) }
+
+// costText renders known dollars plus " + N cost unknown"; with no priced row it is "cost unknown", never $0.00.
+func costText(usd float64, priced, unknown int) string {
+	if unknown == 0 {
+		return formatCost(usd)
+	}
+	if priced == 0 {
+		return "cost unknown"
+	}
+	return fmt.Sprintf("%s + %d cost unknown", formatCost(usd), unknown)
+}
+
+type statsData struct {
+	Ranges []statsRange
+	Range  string
+	Msg    string // unavailable or error message instead of the page body
+	Empty  bool
+
+	RunsTotal, RunsDone, RunsFailed, RunsCancelled int
+	Steps                                          []statsRow // in table order, chat answers last
+	Total                                          statsRow
+	Models                                         []statsRow
+	CostChart, RunsChart                           statsChart
+
+	bucketUSD  []float64 // per bucket, for tests
+	bucketRuns []int
+	edges      []bucket
+}
+
+var statsStepOrder = append(slices.Clip(stepOrder), "reconciliation")
+
+// stats reads the summary of [now−r, now] from the read-only pool. Every table counts rows by its own started_at.
+func (m *metricsDB) stats(ctx context.Context, now time.Time, loc *time.Location, r statsRange) (statsData, error) {
+	d := statsData{}
+	s, u := statsBounds(now, r)
+	since, until := dbTime(s), dbTime(u)
+	if err := m.ro.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(outcome='done'),0), COALESCE(SUM(outcome='failed'),0),
+  COALESCE(SUM(outcome='cancelled'),0) FROM ai_runs WHERE started_at >= ? AND started_at < ?`, since, until).
+		Scan(&d.RunsTotal, &d.RunsDone, &d.RunsFailed, &d.RunsCancelled); err != nil {
+		return d, err
+	}
+	// p95 is nearest rank: the row at rank ceil(n*95/100), per group (rn, cnt) and over all rows (rt, nt).
+	rows, err := m.ro.QueryContext(ctx, `WITH r AS (
+  SELECT 0 AS chat, step AS name, status, wall_ms, input_tokens AS i, output_tokens AS o, cache_read_tokens AS cr,
+    cache_write_tokens AS cw, cost_usd AS c FROM ai_steps WHERE started_at >= ? AND started_at < ?
+  UNION ALL
+  SELECT 1, '', status, wall_ms, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd
+    FROM ai_chat_answers WHERE started_at >= ? AND started_at < ?
+), n AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY chat, name ORDER BY wall_ms) AS rn, COUNT(*) OVER (PARTITION BY chat, name) AS cnt,
+    ROW_NUMBER() OVER (ORDER BY wall_ms) AS rt, COUNT(*) OVER () AS nt FROM r)
+SELECT chat, name, COUNT(*), SUM(status = 'failed'), SUM(wall_ms), MAX(CASE WHEN rn = (cnt*95+99)/100 THEN wall_ms END),
+  MAX(CASE WHEN rt = (nt*95+99)/100 THEN wall_ms END), COALESCE(SUM(i),0), COALESCE(SUM(o),0), COALESCE(SUM(cr),0) + COALESCE(SUM(cw),0),
+  TOTAL(c), COUNT(c), SUM(c IS NULL)
+FROM n GROUP BY chat, name`, since, until, since, until)
+	if err != nil {
+		return d, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var s statsRow
+		var p95all *int64
+		if err := rows.Scan(&s.chat, &s.Name, &s.Count, &s.Failures, &s.wallSum, &s.P95, &p95all, &s.In, &s.Out, &s.Cache,
+			&s.USD, &s.Priced, &s.Unknown); err != nil {
+			return d, err
+		}
+		if s.chat {
+			s.Name = "Chat answers"
+		}
+		t := &d.Total
+		t.Count, t.Failures, t.wallSum, t.In, t.Out, t.Cache = t.Count+s.Count, t.Failures+s.Failures, t.wallSum+s.wallSum, t.In+s.In, t.Out+s.Out, t.Cache+s.Cache
+		t.USD, t.Priced, t.Unknown = t.USD+s.USD, t.Priced+s.Priced, t.Unknown+s.Unknown
+		if p95all != nil {
+			t.P95 = *p95all
+		}
+		d.Steps = append(d.Steps, s)
+	}
+	if err := rows.Err(); err != nil {
+		return d, err
+	}
+	d.Total.Name = "Total"
+	rank := func(s statsRow) int {
+		if s.chat {
+			return len(statsStepOrder) + 1
+		}
+		if i := slices.Index(statsStepOrder, s.Name); i >= 0 {
+			return i
+		}
+		return len(statsStepOrder)
+	}
+	slices.SortFunc(d.Steps, func(a, b statsRow) int { return cmp.Or(cmp.Compare(rank(a), rank(b)), strings.Compare(a.Name, b.Name)) })
+	if d.Empty = d.RunsTotal == 0 && len(d.Steps) == 0; d.Empty {
+		return d, nil
+	}
+
+	rows, err = m.ro.QueryContext(ctx, `SELECT m.model, COALESCE(SUM(m.input_tokens),0), COALESCE(SUM(m.output_tokens),0),
+  COALESCE(SUM(m.cache_read_tokens),0) + COALESCE(SUM(m.cache_write_tokens),0), TOTAL(m.cost_usd), COUNT(m.cost_usd), SUM(m.cost_usd IS NULL)
+FROM ai_step_models m JOIN ai_steps s ON s.run_id = m.run_id AND s.seq = m.seq
+WHERE s.started_at >= ? AND s.started_at < ? GROUP BY m.model ORDER BY TOTAL(m.cost_usd) DESC, m.model`, since, until)
+	if err != nil {
+		return d, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var s statsRow
+		if err := rows.Scan(&s.Name, &s.In, &s.Out, &s.Cache, &s.USD, &s.Priced, &s.Unknown); err != nil {
+			return d, err
+		}
+		d.Models = append(d.Models, s)
+	}
+	if err := rows.Err(); err != nil {
+		return d, err
+	}
+
+	d.edges = buckets(now, loc, r)
+	var vals []string
+	var args []any
+	for i, b := range d.edges {
+		vals = append(vals, "(?,?,?)")
+		args = append(args, i, dbTime(b.lo), dbTime(b.hi))
+	}
+	rows, err = m.ro.QueryContext(ctx, `WITH b(i, lo, hi) AS (VALUES `+strings.Join(vals, ",")+`),
+c AS (SELECT started_at, cost_usd FROM ai_steps UNION ALL SELECT started_at, cost_usd FROM ai_chat_answers)
+SELECT b.i, TOTAL(c.cost_usd), COUNT(c.cost_usd), COUNT(c.started_at) - COUNT(c.cost_usd),
+  (SELECT COUNT(*) FROM ai_runs r WHERE r.started_at >= b.lo AND r.started_at < b.hi)
+FROM b LEFT JOIN c ON c.started_at >= b.lo AND c.started_at < b.hi GROUP BY b.i ORDER BY b.i`, args...)
+	if err != nil {
+		return d, err
+	}
+	defer rows.Close()
+	var titles []string
+	for rows.Next() {
+		var i, priced, unknown, runs int
+		var usd float64
+		if err := rows.Scan(&i, &usd, &priced, &unknown, &runs); err != nil {
+			return d, err
+		}
+		d.bucketUSD, d.bucketRuns = append(d.bucketUSD, usd), append(d.bucketRuns, runs)
+		titles = append(titles, fmt.Sprintf("%s · %s · %s", bucketTitle(d.edges[i], loc), costText(usd, priced, unknown), plural(runs, "run")))
+	}
+	if err := rows.Err(); err != nil {
+		return d, err
+	}
+	runs := make([]float64, len(d.bucketRuns))
+	for i, n := range d.bucketRuns {
+		runs[i] = float64(n)
+	}
+	d.CostChart = newChart("bar-cost", "Cost per bucket, "+r.Key, d.edges, loc, r, d.bucketUSD, 0.01, titles, formatCost)
+	d.RunsChart = newChart("bar-runs", "Runs per bucket, "+r.Key, d.edges, loc, r, runs, 1, titles, func(v float64) string { return fmt.Sprint(int(v)) })
+	return d, nil
+}
+
+func bucketTitle(b bucket, loc *time.Location) string {
+	lo, hi := b.lo.In(loc), b.hi.In(loc)
+	end := hi.Format("15:04")
+	if hi.YearDay() != lo.YearDay() || hi.Sub(lo) >= oneDay {
+		end = hi.Format("Mon 2 Jan 15:04")
+	}
+	return lo.Format("Mon 2 Jan 15:04") + "–" + end
+}
+
+// statsChart is the geometry of one bar chart in viewBox units; the template only prints it.
+type statsChart struct {
+	Class, Label string // bar class and aria-label
+	Bars         []chartBar
+	YTicks       []chartTick // gridlines above 0
+	XTicks       []chartTick
+}
+
+type chartBar struct {
+	X, W, Y, H float64 // the hit rect spans X, W; H 0: no bar
+	BX, BW     float64 // the bar, with a gap to its neighbours
+	Title      string
+}
+
+type chartTick struct {
+	Pos   float64
+	Label string
+}
+
+// Chart viewBox: 720 × 180, plot area from chartL to chartR and chartT to chartB.
+const chartL, chartR, chartT, chartB = 56.0, 712.0, 10.0, 156.0
+
+// newChart lays out one bar per bucket on a time axis; minStep is the smallest gridline step (1 run, $0.01).
+func newChart(class, ariaLabel string, bs []bucket, loc *time.Location, r statsRange, vals []float64, minStep float64, titles []string, label func(float64) string) statsChart {
+	c := statsChart{Class: class, Label: ariaLabel}
+	if len(bs) == 0 {
+		return c
+	}
+	top := max(slices.Max(vals), minStep)
+	step := max(niceStep(top/2), minStep)
+	ymax := step * math.Ceil(top/step-1e-9)
+	y := func(v float64) float64 { return chartB - v/ymax*(chartB-chartT) }
+	for v := step; v <= ymax+1e-9; v += step {
+		c.YTicks = append(c.YTicks, chartTick{y(v), label(v)})
+	}
+	since, span := bs[0].lo, bs[len(bs)-1].hi.Sub(bs[0].lo).Seconds()
+	x := func(t time.Time) float64 { return chartL + t.Sub(since).Seconds()/span*(chartR-chartL) }
+	for i, b := range bs {
+		bar := chartBar{X: x(b.lo), W: x(b.hi) - x(b.lo), Title: titles[i]}
+		if vals[i] > 0 {
+			gap := min(1, bar.W/4)
+			bar.BX, bar.BW, bar.Y, bar.H = bar.X+gap, bar.W-2*gap, y(vals[i]), chartB-y(vals[i])
+		}
+		c.Bars = append(c.Bars, bar)
+	}
+	layout := "15:04"
+	switch r.bucket {
+	case oneDay:
+		layout = "Mon 2"
+	case 7 * oneDay:
+		layout = "2 Jan"
+	}
+	// at most 8 labels, counted back from the last bucket, whose start is on the clock; the clipped first one has none
+	k := (len(bs) + 7) / 8
+	for i := len(bs) - 1; i >= 1; i -= k {
+		if p := x(bs[i].lo); p <= chartR-20 { // a label at the right edge would be cut off
+			c.XTicks = append(c.XTicks, chartTick{p, bs[i].lo.In(loc).Format(layout)})
+		}
+	}
+	return c
+}
+
+// niceStep rounds v up to 1, 2 or 5 times a power of ten.
+func niceStep(v float64) float64 {
+	p := math.Pow(10, math.Floor(math.Log10(v)))
+	for _, f := range []float64{1, 2, 5} {
+		if v <= f*p*(1+1e-9) {
+			return f * p
+		}
+	}
+	return 10 * p
+}
+
+func registerStats(mux *http.ServeMux, q *reviewQueue) {
+	mux.HandleFunc("GET /stats", func(w http.ResponseWriter, r *http.Request) {
+		rg := parseRange(r.URL.Query().Get("range"))
+		var d statsData
+		if q.metrics == nil {
+			d.Msg = "Statistics are unavailable: metrics.db could not be opened. See myreview.log."
+		} else {
+			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			defer cancel()
+			var err error
+			if d, err = q.metrics.stats(ctx, time.Now(), time.Local, rg); err != nil {
+				fmt.Fprintln(os.Stderr, "metrics.db: statistics:", err)
+				d = statsData{Msg: "Could not read metrics.db."}
+			}
+		}
+		d.Ranges, d.Range = statsRanges, rg.Key
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		statsTmpl.Execute(w, d)
+	})
+}

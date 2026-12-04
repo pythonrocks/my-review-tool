@@ -242,9 +242,22 @@ Turn on **Show debug data** in Settings to get a **Debug** link in the dashboard
 
 The page does not refresh by itself; reload it to see new lines. **Clear** empties the list. The lines are kept in memory only and are gone after a restart; the log file `myreview.log` in the data folder keeps the `app` lines. Tokens, passwords, API keys and `Authorization` headers are replaced by `[redacted]`, and no prompt, diff or finding text is logged. Turning the setting off hides the page and its link.
 
+## Statistics
+
+The **Statistics** link in the dashboard header, before Settings, opens a summary of [AI metrics](#ai-metrics) for a time range: 1h, 3h, 6h, 12h, 1d, 7d (the default), 14d, 30d, 60d or 90d, each ending now. The range is in the URL (`/stats?range=1h`), so Reload and Back keep it.
+
+- **Runs**: the runs that started in the range, as total, done, failed and cancelled.
+- **Steps**: one row per review step (code, security and architectural review, risk assessment, reconciliation, then any other step), then **Chat answers**, then **Total**. Count, Failures (failed only; cancelled is not a failure), Avg time and p95 time (over all rows, failed and cancelled too; p95 is the nearest rank, so with few rows it is close to the slowest), tokens in, out, cache read + write, and cost.
+- **By model**: tokens and cost per model. Review steps only; chat answers do not report models.
+- **Cost**: the sum of the priced rows, plus `+ N cost unknown` for the rows without a price: Codex (no price) and rows with no usage report. A group with no priced row shows `cost unknown`, never `$0.00`. The headline `Total cost` is the Total row.
+- Each table counts rows by their own start time, so a run that started before the range can have steps inside it: those steps count, the run does not.
+- **Charts**: cost per bucket (priced steps and chat answers) and runs started per bucket, on the same time axis. Buckets follow the local clock: 5 minutes for 1h, 15 minutes for 3h, 30 minutes for 6h, an hour for 12h and 1d, a day from midnight for 7d to 30d, and a week from Monday for 60d and 90d. The first bucket starts at the range start and the last ends now. Hover a bar for the bucket's exact cost and runs.
+
+A range with no runs, steps or chat answers shows `No AI activity in this range.` When `metrics.db` could not be opened, the page says so; see `myreview.log`.
+
 ## AI metrics
 
-Every run that started is also recorded, for good, in `<MYREVIEW_DATA_DIR>/metrics.db`, an SQLite database (mode 0600), and so is every review you submit (see [Your reviews](#your-reviews)). This includes failed runs and dropped ones (a Re-run, a new commit, a closed PR, or quitting), which count with outcome `cancelled` because they cost money too. Nothing is ever deleted from it: closing a PR, pruning results and deleting result files leave it alone, and it has no size cap or retention. Delete the file to start over. The details page never reads it.
+Every run that started is also recorded, for good, in `<MYREVIEW_DATA_DIR>/metrics.db`, an SQLite database (mode 0600), and so is every review you submit (see [Your reviews](#your-reviews)). This includes failed runs and dropped ones (a Re-run, a new commit, a closed PR, or quitting), which count with outcome `cancelled` because they cost money too. Nothing is ever deleted from it: closing a PR, pruning results and deleting result files leave it alone, and it has no size cap or retention. Delete the file to start over. The details page never reads it; the [Statistics](#statistics) page reads it read-only.
 
 - `ai_runs`, one row per run: `run_id` (the same as in the result file's `metrics`), `repo`, `number`, `head_sha`, `attempt`, `queued_at`, `started_at`, `finished_at`, `outcome` (`done`, `failed` or `cancelled`), `failed_step`, `threshold`, `threshold_source`, `diff_files`, `diff_bytes` (NULL when the run failed at policy or prepare) and `app_version` (as `GET /healthz` reports it). A run that failed at policy or prepare has no steps.
 - `ai_steps`, one row per step that started (`seq` 0, 1, 2, … in the result file's order): `step`, `agent`, `prompt_sha`, `started_at`, `finished_at`, `wall_ms`, `api_ms`, `turns`, the four token counts, `cost_usd`, `status` (`done`, `failed`, `cancelled`), `error_kind`, `items` (NULL unless the step finished) and `requested_model` (the model passed to the agent CLI; NULL for a Codex step with no model and for rows written before this column existed).

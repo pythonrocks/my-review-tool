@@ -2618,6 +2618,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 	})
 	registerSettings(mux, ch)
 	registerDebug(mux, ch)
+	registerStats(mux, q)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", csp)
 		w.Header().Set("Cache-Control", "no-store") // WebKit caches scheme-handler responses, so polls would never reach us
