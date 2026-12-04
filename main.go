@@ -111,7 +111,9 @@ func main() {
 	})
 	cfg, configPath, dataDir, store, startURL, err := startup()
 	if err == nil {
-		err = redirectLogs(dataDir)
+		if err = redirectLogs(dataDir); err == nil {
+			hookStderr()
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

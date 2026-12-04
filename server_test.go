@@ -1134,6 +1134,7 @@ func TestDashboardJS(t *testing.T) {
 	// htmx first, then dashboard.js, which checks window.htmx
 	mustContain(t, get(t, config{Concurrency: 2}, "myreview.json", "/").Body.String(),
 		`<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"historyCacheSize":0,"refreshOnHistoryMiss":true}'>
+<script src="/static/debug.js" defer></script>
 <script src="/static/htmx.min.js" defer></script>
 <script src="/static/dashboard.js" defer></script>
 <script src="/static/links.js" defer></script>
@@ -1169,9 +1170,9 @@ func TestCSP(t *testing.T) {
 		if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
 			continue
 		}
-		// the pages load only the vendored htmx, their own script, links.js and the Wails runtime
+		// the pages load only debug.js, the vendored htmx, their own script, links.js and the Wails runtime
 		body := rec.Body.String()
-		for _, tag := range []string{`<script src="/static/htmx.min.js" defer></script>`, `<script src="/static/details.js" defer></script>`, `<script src="/static/dashboard.js" defer></script>`,
+		for _, tag := range []string{`<script src="/static/debug.js" defer></script>`, `<script src="/static/htmx.min.js" defer></script>`, `<script src="/static/details.js" defer></script>`, `<script src="/static/dashboard.js" defer></script>`,
 			`<script src="/static/links.js" defer></script>`, `<script type="module" src="/wails/runtime.js"></script>`} {
 			body = strings.Replace(body, tag, "", 1)
 		}

@@ -166,6 +166,9 @@ func runStep(ctx context.Context, name string, s step, pr pullRequest, ws worksp
 		m.Status, m.ErrorKind = statusFailed, cmp.Or(res.ErrorKind, errOther)
 	}
 	m.Error = reason
+	if m.Status == statusFailed {
+		fmt.Fprintf(os.Stderr, "%s#%d %s: failed: %s\n", pr.Repo, pr.Number, name, reason)
+	}
 	return res, m
 }
 

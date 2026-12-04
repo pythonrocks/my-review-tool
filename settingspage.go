@@ -35,9 +35,10 @@ type settingsData struct {
 	Repos       []string
 	Error       string // why Save failed
 	ConfigPath  string
-	OOB         bool              // the agent section is an htmx out-of-band swap
-	Tab         string            // the step key of the selected prompt tab
-	SkillsDir   string            // skills_dir as written in the file
+	OOB         bool   // the agent section is an htmx out-of-band swap
+	Tab         string // the step key of the selected prompt tab
+	SkillsDir   string // skills_dir as written in the file
+	ShowDebug   bool
 	FieldErrors map[string]string // a save error by form field name
 }
 
@@ -50,7 +51,7 @@ var builtinPrompts = map[string]string{"code_review": codeReviewPrompt, "securit
 func (h *configHolder) settingsData(first bool, agent *string, repos []string, prompts, models map[string]string, skillsDir *string) settingsData {
 	cfg := h.get()
 	s := cfg.Steps
-	d := settingsData{First: first, Tab: "code_review", Repos: cfg.Repositories, ConfigPath: h.path, SkillsDir: cfg.skillsDirRaw, Steps: []settingsStep{
+	d := settingsData{First: first, Tab: "code_review", Repos: cfg.Repositories, ConfigPath: h.path, SkillsDir: cfg.skillsDirRaw, ShowDebug: cfg.ShowDebug, Steps: []settingsStep{
 		{Key: "code_review", Label: "Code review", Agent: s.CodeReview.Agent, Prompt: s.CodeReview.Prompt, Model: s.CodeReview.Model},
 		{Key: "security_review", Label: "Security review", Agent: s.SecurityReview.Agent, Prompt: s.SecurityReview.Prompt, Model: s.SecurityReview.Model},
 		{Key: "architectural_review", Label: "Architectural review", Agent: s.ArchitecturalReview.Agent, Prompt: s.ArchitecturalReview.Prompt, Model: s.ArchitecturalReview.Model},
@@ -193,7 +194,7 @@ func registerSettings(mux *http.ServeMux, ch *configHolder) {
 			RiskAssessmentModel: r.PostFormValue("model_risk_assessment"),
 			Reconciliation:      r.PostFormValue("prompt_reconciliation"), ReconciliationModel: r.PostFormValue("model_reconciliation"),
 			ArchitecturalReview: r.PostFormValue("prompt_architectural_review"), ArchitecturalReviewModel: r.PostFormValue("model_architectural_review"),
-			Chat: r.PostFormValue("prompt_chat")}
+			Chat: r.PostFormValue("prompt_chat"), ShowDebug: r.PostFormValue("show_debug") == "1"}
 		_, err := ch.saveAndApply(r.Context(), in)
 		if err == nil {
 			seeOther(w, r, "/")
@@ -211,6 +212,7 @@ func registerSettings(mux *http.ServeMux, ch *configHolder) {
 			map[string]string{"code_review": in.CodeReviewModel, "security_review": in.SecurityReviewModel, "architectural_review": in.ArchitecturalReviewModel,
 				"risk_assessment": in.RiskAssessmentModel, "reconciliation": in.ReconciliationModel},
 			&in.SkillsDir)
+		d.ShowDebug = in.ShowDebug
 		d.Error = err.Error()
 		var fe fieldError
 		if errors.As(err, &fe) {

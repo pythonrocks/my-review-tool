@@ -5,6 +5,7 @@
 <title>{{if .First}}Welcome{{else}}Settings{{end}} — myReview</title>
 <link rel="stylesheet" href="/myreview.css">
 <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"422","swap":true},{"code":"[45]..","swap":false,"error":true}]}'>
+<script src="/static/debug.js" defer></script>
 <script src="/static/htmx.min.js" defer></script>
 <script src="/static/settings.js" defer></script>
 <script src="/static/links.js" defer></script>
@@ -66,6 +67,11 @@
 <p id="repo-error" class="repo-error" role="alert"></p>
 <div id="repo-suggest" class="repo-suggest"></div>
 </div>
+</section>
+<section class="panel" aria-labelledby="debug-h">
+<h2 id="debug-h">Debug</h2>
+<label class="choice"><input type="checkbox" name="show_debug" value="1" aria-describedby="debug-hint"{{if .ShowDebug}} checked{{end}}><span>Show debug data</span></label>
+<p class="muted" id="debug-hint">Adds a Debug page with the app's latest log lines and the page errors.</p>
 </section>
 <section class="panel" aria-labelledby="prompts-h">
 <h2 id="prompts-h">Prompts</h2>
