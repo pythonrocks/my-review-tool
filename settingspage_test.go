@@ -247,6 +247,9 @@ func settingsForm(cfg config, agent string, repos ...string) url.Values {
 	if cfg.ShowDebug {
 		v.Set("show_debug", "1")
 	}
+	if cfg.CollectCommentStats {
+		v.Set("collect_comment_stats", "1")
+	}
 	return v
 }
 
@@ -487,6 +490,31 @@ func TestSettingsSaveFieldErrors(t *testing.T) {
 				t.Error("config changed")
 			}
 		})
+	}
+}
+
+func TestSettingsSaveCommentStats(t *testing.T) {
+	path := writeConfig(t, `{"repositories": ["a/b"], "my_note": "keep"}`)
+	h, _ := holderFor(t, path)
+	box := `<input type="checkbox" name="collect_comment_stats" value="1" aria-describedby="stats-hint"`
+	if body := settingsReq(t, h, localReq(http.MethodGet, "/settings", "")).Body.String(); !strings.Contains(body, box+`><span>Collect comment statistics</span>`) {
+		t.Error("Collect comment statistics checkbox missing or checked")
+	}
+	v := settingsForm(h.get(), "", "a/b")
+	v.Set("collect_comment_stats", "1")
+	if rec := postSettings(t, h, v, true, appOrigin); rec.Header().Get("HX-Redirect") != "/" {
+		t.Fatalf("Save: %d %s", rec.Code, rec.Body)
+	}
+	if saved := readFile(t, path); !h.get().CollectCommentStats || !strings.Contains(saved, `"collect_comment_stats": true`) || !strings.Contains(saved, `"my_note": "keep"`) {
+		t.Errorf("saved %s", saved)
+	}
+	if body := settingsReq(t, h, localReq(http.MethodGet, "/settings", "")).Body.String(); !strings.Contains(body, box+` checked>`) {
+		t.Error("checkbox not checked after Save")
+	}
+	v.Del("collect_comment_stats")
+	postSettings(t, h, v, true, appOrigin)
+	if h.get().CollectCommentStats || !strings.Contains(readFile(t, path), `"collect_comment_stats": false`) {
+		t.Error("unchecking did not turn it off")
 	}
 }
 

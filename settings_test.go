@@ -50,7 +50,7 @@ func unchanged(cfg config) settingsInput {
 		CodeReviewModel: cfg.Steps.CodeReview.Model, SecurityReviewModel: cfg.Steps.SecurityReview.Model, RiskAssessmentModel: cfg.Steps.RiskAssessment.Model,
 		Reconciliation: cfg.Steps.Reconciliation.Prompt, ReconciliationModel: cfg.Steps.Reconciliation.Model,
 		ArchitecturalReview: cfg.Steps.ArchitecturalReview.Prompt, ArchitecturalReviewModel: cfg.Steps.ArchitecturalReview.Model,
-		Chat: cfg.Steps.Chat.Prompt, ShowDebug: cfg.ShowDebug}
+		Chat: cfg.Steps.Chat.Prompt, ShowDebug: cfg.ShowDebug, CollectCommentStats: cfg.CollectCommentStats}
 }
 
 func decodeJSON(t *testing.T, b []byte) any {
@@ -90,6 +90,7 @@ const handEdited = `{
     "quiet_period": "2m",
     "auto_review_max_age": "24h",
     "show_debug": true,
+    "collect_comment_stats": true,
     "skip": [{"label": "^wip$"}, {"author": "bot"}],
     "my_note": {"keep": [1, 2]},
     "skills_dir": ".",

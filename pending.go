@@ -25,6 +25,12 @@ type pendingCheck struct {
 	Text string `json:"text"`
 }
 
+// pendingUseful is a usefulness mark on a "What to check" row; Value is "useful" or "not_useful".
+type pendingUseful struct {
+	pendingCheck
+	Value string `json:"value"`
+}
+
 // pendingDraft is a comment on a row: the suggested text, edited or not, in the pending review or not.
 type pendingDraft struct {
 	ID         string `json:"id"`
@@ -51,10 +57,11 @@ type pendingReply struct {
 
 // pendingPR is a PR's checked marks and drafts; Rev grows by one on every saved change.
 type pendingPR struct {
-	Rev     int            `json:"rev"`
-	Checked []pendingCheck `json:"checked"`
-	Drafts  []pendingDraft `json:"drafts"`
-	Replies []pendingReply `json:"replies"` // replies to GitHub threads; reconcile leaves them alone
+	Rev     int             `json:"rev"`
+	Checked []pendingCheck  `json:"checked"`
+	Useful  []pendingUseful `json:"useful,omitempty"` // usefulness marks, matched like Checked
+	Drafts  []pendingDraft  `json:"drafts"`
+	Replies []pendingReply  `json:"replies"` // replies to GitHub threads; reconcile leaves them alone
 	// GeneralReply is your reply to the PR's conversation, sent as part of the submitted review's body; "" for none.
 	GeneralReply string `json:"general_reply,omitempty"`
 	Result       string `json:"result"` // the resultID the review was last reconciled with
@@ -93,6 +100,13 @@ func draftState(d pendingDraft) string {
 func (p pendingPR) checkedAt(it checkItem) int {
 	return slices.IndexFunc(p.Checked, func(c pendingCheck) bool {
 		return c.ID == it.ID && c.File == it.File && c.Line == it.Line && c.Text == it.Text
+	})
+}
+
+// usefulAt is the index of the usefulness mark on it, or -1; it matches like checkedAt.
+func (p pendingPR) usefulAt(it checkItem) int {
+	return slices.IndexFunc(p.Useful, func(u pendingUseful) bool {
+		return u.ID == it.ID && u.File == it.File && u.Line == it.Line && u.Text == it.Text
 	})
 }
 
@@ -181,20 +195,28 @@ func reconcile(p pendingPR, st jobStatus, rows []checkItem, moved func(d pending
 		d.Commit = st.HeadSHA
 		drafts = append(drafts, d)
 	}
-	var checked []pendingCheck
+	p.Checked = carryMarks(p.Checked, rows, func(c *pendingCheck) *pendingCheck { return c })
+	p.Useful = carryMarks(p.Useful, rows, func(u *pendingUseful) *pendingCheck { return &u.pendingCheck })
+	p.Drafts, p.Result, p.Rows = drafts, id, len(rows)
+	return p
+}
+
+// carryMarks keeps the marks whose file, line and text match a row, each row at most once, with the row's id.
+func carryMarks[T any](marks []T, rows []checkItem, check func(*T) *pendingCheck) []T {
+	var kept []T
 	marked := make([]bool, len(rows))
-	for _, c := range p.Checked {
+	for _, m := range marks {
+		c := check(&m)
 		for r, row := range rows {
 			if !marked[r] && row.File == c.File && row.Line == c.Line && row.Text == c.Text {
 				marked[r] = true
 				c.ID = row.ID
-				checked = append(checked, c)
+				kept = append(kept, m)
 				break
 			}
 		}
 	}
-	p.Checked, p.Drafts, p.Result, p.Rows = checked, drafts, id, len(rows)
-	return p
+	return kept
 }
 
 const (
@@ -342,7 +364,7 @@ func (s *pendingStore) update(key string, fn func(*pendingPR) error) (pendingPR,
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := s.load(key)
-	p.Checked, p.Drafts, p.Replies = slices.Clone(p.Checked), slices.Clone(p.Drafts), slices.Clone(p.Replies)
+	p.Checked, p.Useful, p.Drafts, p.Replies = slices.Clone(p.Checked), slices.Clone(p.Useful), slices.Clone(p.Drafts), slices.Clone(p.Replies)
 	if err := fn(&p); err != nil {
 		return pendingPR{}, err
 	}
