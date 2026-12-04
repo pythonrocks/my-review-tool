@@ -182,10 +182,10 @@ func TestIndexTable(t *testing.T) {
 	}}
 	p := newPoller(cfg.Repositories, f.fetch, noLogin)
 	p.poll(context.Background())
-	body := bodyOf(t, cfg, p)
+	body := getWith(t, cfg, "myreview.json", p, "/?hidedrafts=0").Body.String() // drafts are hidden by default
 	header := "<tr><th title=\"Review requested\"><span aria-hidden=\"true\">⭐</span><span class=\"visually-hidden\">Review requested</span></th><th>Repository</th><th>Pull request</th><th>Author</th><th>Age</th><th>Size</th><th>Draft</th><th>Status</th><th>Review</th><th>Risk</th><th>Recommendation</th><th></th></tr>"
-	ready := `<tr><td></td><td class="repo"><span class="org">c</span><br>d</td><td class="pr"><a id="pr-c/d-3" href="https://github.com/c/d/pull/3"><span class="num">#3</span>Ready &lt;script&gt;alert(1)&lt;/script&gt;</a></td><td>ghost</td><td class="age">3h</td><td></td><td></td><td></td><td><span class="badge status-not-queued">not queued</span></td><td></td><td></td><td class="actions"><a class="btn btn-sm btn-quiet" id="details-c/d-3" href="/pr/c/d/3">Details</a> <form method="post" action="/rerun" hx-post="/rerun" hx-target="closest tr" hx-swap="outerHTML" hx-sync="#pr-list:queue all"><input type="hidden" name="repo" value="c/d"><input type="hidden" name="number" value="3"><input type="hidden" name="filter" value=""><button class="btn-sm btn-quiet" id="rerun-c/d-3">Re-run</button></form></td></tr>`
-	draft := `<tr><td></td><td class="repo"><span class="org">a</span><br>b</td><td class="pr"><a id="pr-a/b-7" href="https://github.com/a/b/pull/7"><span class="num">#7</span>Old draft</a></td><td>alice</td><td class="age">2d</td><td></td><td><span class="badge plain">draft</span></td><td></td><td><span class="badge status-not-queued">not queued</span></td><td></td><td></td><td class="actions"><a class="btn btn-sm btn-quiet" id="details-a/b-7" href="/pr/a/b/7">Details</a> <form method="post" action="/rerun" hx-post="/rerun" hx-target="closest tr" hx-swap="outerHTML" hx-sync="#pr-list:queue all"><input type="hidden" name="repo" value="a/b"><input type="hidden" name="number" value="7"><input type="hidden" name="filter" value=""><button class="btn-sm btn-quiet" id="rerun-a/b-7">Re-run</button></form></td></tr>`
+	ready := `<tr><td></td><td class="repo"><span class="org">c</span><br>d</td><td class="pr"><a id="pr-c/d-3" href="https://github.com/c/d/pull/3"><span class="num">#3</span>Ready &lt;script&gt;alert(1)&lt;/script&gt;</a></td><td>ghost</td><td class="age">3h</td><td></td><td></td><td></td><td><span class="badge status-not-queued">not queued</span></td><td></td><td></td><td class="actions"><a class="btn btn-sm btn-quiet" id="details-c/d-3" href="/pr/c/d/3">Details</a> <form method="post" action="/rerun" hx-post="/rerun" hx-target="closest tr" hx-swap="outerHTML" hx-sync="#pr-list:queue all"><input type="hidden" name="repo" value="c/d"><input type="hidden" name="number" value="3"><input type="hidden" name="filter" value="hidedrafts=0"><button class="btn-sm btn-quiet" id="rerun-c/d-3">Re-run</button></form></td></tr>`
+	draft := `<tr><td></td><td class="repo"><span class="org">a</span><br>b</td><td class="pr"><a id="pr-a/b-7" href="https://github.com/a/b/pull/7"><span class="num">#7</span>Old draft</a></td><td>alice</td><td class="age">2d</td><td></td><td><span class="badge plain">draft</span></td><td></td><td><span class="badge status-not-queued">not queued</span></td><td></td><td></td><td class="actions"><a class="btn btn-sm btn-quiet" id="details-a/b-7" href="/pr/a/b/7">Details</a> <form method="post" action="/rerun" hx-post="/rerun" hx-target="closest tr" hx-swap="outerHTML" hx-sync="#pr-list:queue all"><input type="hidden" name="repo" value="a/b"><input type="hidden" name="number" value="7"><input type="hidden" name="filter" value="hidedrafts=0"><button class="btn-sm btn-quiet" id="rerun-a/b-7">Re-run</button></form></td></tr>`
 	mustContain(t, body, `<div class="table-scroll">`+"\n"+`<table class="pr-table">`)
 	h, r, d := strings.Index(body, header), strings.Index(body, ready), strings.Index(body, draft)
 	if h < 0 || r < 0 || d < 0 || !(h < r && r < d) {
@@ -322,7 +322,7 @@ func TestIndexFilterOn(t *testing.T) {
 	}
 	for _, want := range []string{
 		`<input class="visually-hidden" type="checkbox" id="f-mine" name="mine" value="1" checked><label class="toggle" for="f-mine" title="Only PRs requesting my review">Requested <span aria-hidden="true">⭐</span></label>`,
-		`<div id="pr-rows"><p class="filter-summary"><span>Showing 2 of 3 pull requests, 1 hidden by filters.</span> <a class="filter-link" id="chip-mine-1" href="/" aria-label="Remove filter Requested">Requested <span aria-hidden="true">×</span></a> <a class="filter-link" id="chip-hideskipped-1" href="/?hideskipped=0&amp;mine=1" aria-label="Remove filter Hide skipped">Hide skipped <span aria-hidden="true">×</span></a> <a class="filter-link" id="clear-filters" href="/">Clear filters</a></p>`,
+		`<div id="pr-rows"><p class="filter-summary"><span>Showing 2 of 3 pull requests, 1 hidden by filters.</span> <a class="filter-link" id="chip-mine-1" href="/" aria-label="Remove filter Requested">Requested <span aria-hidden="true">×</span></a> <a class="filter-link" id="chip-hideskipped-1" href="/?hideskipped=0&amp;mine=1" aria-label="Remove filter Hide skipped">Hide skipped <span aria-hidden="true">×</span></a> <a class="filter-link" id="chip-hidedrafts-1" href="/?hidedrafts=0&amp;mine=1" aria-label="Remove filter Hide drafts">Hide drafts <span aria-hidden="true">×</span></a> <a class="filter-link" id="clear-filters" href="/">Clear filters</a></p>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body missing %q:\n%s", want, body)
@@ -987,7 +987,7 @@ func TestIndexOrder(t *testing.T) {
 	}
 	p := newPoller(cfg.Repositories, (&fakeFetch{prs: byRepo}).fetch, noLogin)
 	p.poll(context.Background())
-	for path, want := range map[string][]string{"/?hideskipped=0": want, "/?mine=1": wantMine} {
+	for path, want := range map[string][]string{"/?hideskipped=0&hidedrafts=0": want, "/?mine=1&hidedrafts=0": wantMine} {
 		body := serve(cfg, "myreview.json", p, q, localReq(http.MethodGet, path, "")).Body.String()
 		last := -1
 		for _, w := range want {
@@ -1012,7 +1012,7 @@ func TestIndexSkipped(t *testing.T) {
 	cfg, p, q := skipSetup(t)
 	// hidden by default, with the summary line and its chip to show it, but no Clear filters
 	body := serve(cfg, "myreview.json", p, q, localReq(http.MethodGet, "/", "")).Body.String()
-	mustContain(t, body, `hidden by filters.</span> <a class="filter-link" id="chip-hideskipped-1" href="/?hideskipped=0" aria-label="Remove filter Hide skipped">Hide skipped <span aria-hidden="true">×</span></a></p>`)
+	mustContain(t, body, `hidden by filters.</span> <a class="filter-link" id="chip-hideskipped-1" href="/?hideskipped=0" aria-label="Remove filter Hide skipped">Hide skipped <span aria-hidden="true">×</span></a> <a class="filter-link" id="chip-hidedrafts-1" href="/?hidedrafts=0" aria-label="Remove filter Hide drafts">Hide drafts <span aria-hidden="true">×</span></a></p>`)
 	if strings.Contains(body, `id="details-a/b-5"`) || strings.Contains(body, "Clear filters") {
 		t.Errorf("default page shows the skipped PR or Clear filters:\n%s", body)
 	}
