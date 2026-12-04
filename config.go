@@ -31,6 +31,8 @@ type config struct {
 	SkillsDir    string `json:"skills_dir"`
 	skillsDirRaw string // skills_dir as written in the file, for the Settings page
 	ShowDebug    bool   `json:"show_debug"` // the Debug page and the collection of JS errors
+	// CollectCommentStats shows the 👍/👎 usefulness marks on the "What to check" rows.
+	CollectCommentStats bool `json:"collect_comment_stats"`
 }
 
 // skipRule skips pull requests whose label, title or author matches a regular expression; exactly one field is set.

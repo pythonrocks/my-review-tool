@@ -72,6 +72,8 @@
 <h2 id="debug-h">Debug</h2>
 <label class="choice"><input type="checkbox" name="show_debug" value="1" aria-describedby="debug-hint"{{if .ShowDebug}} checked{{end}}><span>Show debug data</span></label>
 <p class="muted" id="debug-hint">Adds a Debug page with the app's latest log lines and the page errors.</p>
+<label class="choice"><input type="checkbox" name="collect_comment_stats" value="1" aria-describedby="stats-hint"{{if .CommentStats}} checked{{end}}><span>Collect comment statistics</span></label>
+<p class="muted" id="stats-hint">Adds 👍/👎 buttons to each point to mark its suggested comment as useful or not useful.</p>
 </section>
 <section class="panel" aria-labelledby="prompts-h">
 <h2 id="prompts-h">Prompts</h2>

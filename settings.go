@@ -143,6 +143,7 @@ type settingsInput struct {
 	ArchitecturalReview, ArchitecturalReviewModel string // the architectural review step's prompt and model
 	Chat                                          string // the chat prompt; chat has no agent or model of its own
 	ShowDebug                                     bool   // show_debug
+	CollectCommentStats                           bool   // collect_comment_stats
 }
 
 // fieldError is a save error about one form field ("skills_dir" or "model_<step>"), shown next to that field.
@@ -155,7 +156,7 @@ func (e fieldError) Error() string { return e.Err.Error() }
 
 // save validates in, then writes the changed prompt files and the config, each through a temp file and a
 // rename, and returns the new config. Nothing is written unless everything, the resulting config included,
-// is valid. Keys other than repositories, skills_dir, show_debug and the steps' agent, prompt_file and model (only prompt_file
+// is valid. Keys other than repositories, skills_dir, show_debug, collect_comment_stats and the steps' agent, prompt_file and model (only prompt_file
 // for chat) are kept as they are.
 // The caller holds saveMu (saveAndApply).
 func (h *configHolder) save(ctx context.Context, in settingsInput) (config, error) {
@@ -279,6 +280,7 @@ func (h *configHolder) save(ctx context.Context, in settingsInput) (config, erro
 	top["repositories"] = mustJSON(repos)
 	top["skills_dir"] = mustJSON(skillsDir)
 	top["show_debug"] = mustJSON(in.ShowDebug)
+	top["collect_comment_stats"] = mustJSON(in.CollectCommentStats)
 	out, err := json.MarshalIndent(top, "", "  ")
 	if err != nil {
 		return config{}, err

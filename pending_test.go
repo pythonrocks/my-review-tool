@@ -444,3 +444,81 @@ func TestReviewClockSubmit(t *testing.T) {
 		t.Errorf("submit kept the clock: %+v", p)
 	}
 }
+
+func TestUsefulEndpoint(t *testing.T) {
+	cfg, p, q, _ := doneSetup(t)
+	if err := os.MkdirAll(q.pending.dir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ch := newConfigHolder(cfg, "myreview.json")
+	h := fresh(q, newHandler(ch, p, q, nil, notApproved, offlineFiles, noContent, noThreads, noResolve))
+	mark := func(id, v string) (int, string) {
+		return send(h, http.MethodPost, "/pr/a/b/3/points/"+id+"/useful", url.Values{"useful": {v}})
+	}
+	// off: no buttons, no endpoint
+	if body := pageOf(t, h); strings.Contains(body, "useful-marks") {
+		t.Error("marks rendered with the setting off")
+	}
+	if code, _ := mark("f4", "useful"); code != http.StatusNotFound {
+		t.Errorf("off: %d, want 404", code)
+	}
+
+	cfg.CollectCommentStats = true
+	ch.apply(cfg) // live, no restart
+	code, body := mark("f4", "useful")
+	if code != http.StatusOK || body != `<span class="useful-marks" id="um-f4">`+
+		`<button type="button" class="tip-btn" aria-label="Mark the comment as useful" title="Mark the comment as useful" aria-pressed="true" hx-post="/pr/a/b/3/points/f4/useful" hx-vals='{"useful": ""}' hx-target="#um-f4" hx-swap="outerHTML">👍</button>`+
+		`<button type="button" class="tip-btn" aria-label="Mark the comment as not useful" title="Mark the comment as not useful" aria-pressed="false" hx-post="/pr/a/b/3/points/f4/useful" hx-vals='{"useful": "not_useful"}' hx-target="#um-f4" hx-swap="outerHTML">👎</button></span>`+noError {
+		t.Fatalf("mark = %d %q", code, body)
+	}
+	mark("p0", "useful")
+	mark("p0", "not_useful") // replaces, still one mark
+	mustContain(t, pageOf(t, h), `id="um-f4"><button type="button" class="tip-btn" aria-label="Mark the comment as useful" title="Mark the comment as useful" aria-pressed="true"`,
+		`aria-label="Mark the comment as not useful" title="Mark the comment as not useful" aria-pressed="true" hx-post="/pr/a/b/3/points/p0/useful"`,
+		`id="um-f5"><button type="button" class="tip-btn" aria-label="Mark the comment as useful" title="Mark the comment as useful" aria-pressed="false"`)
+	if code, body := mark("f4", ""); code != http.StatusOK || !strings.Contains(body, `aria-pressed="false" hx-post="/pr/a/b/3/points/f4/useful" hx-vals='{"useful": "useful"}'`) {
+		t.Errorf("clear = %d %q", code, body)
+	}
+	if got := q.pending.get("a/b#3").Useful; !reflect.DeepEqual(got, []pendingUseful{{pendingCheck{"p0", "z.go", 0, "second"}, "not_useful"}}) {
+		t.Errorf("stored %+v", got)
+	}
+	for _, v := range []string{"yes", "1", "Useful"} {
+		if code, _ := mark("f4", v); code != http.StatusBadRequest {
+			t.Errorf("useful %q = %d, want 400", v, code)
+		}
+	}
+	if code, _ := mark("c1", "useful"); code != http.StatusNotFound {
+		t.Errorf("line comment: %d, want 404", code)
+	}
+
+	cfg.CollectCommentStats = false
+	ch.apply(cfg)
+	if body := pageOf(t, h); strings.Contains(body, "useful-marks") {
+		t.Error("marks rendered after turning the setting off")
+	}
+	if p := q.pending.get("a/b#3"); len(p.Useful) != 1 {
+		t.Errorf("turning off dropped marks: %+v", p.Useful)
+	}
+}
+
+func TestUsefulUpdateClones(t *testing.T) {
+	s, err := openStore(filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps := newPendingStore(s)
+	u := pendingUseful{pendingCheck{"f0", "a.go", 3, "d"}, "useful"}
+	first, err := ps.update("o/r#1", func(p *pendingPR) error { p.Useful = append(p.Useful, u); return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ps.update("o/r#1", func(p *pendingPR) error { p.Useful[0].Value = "not_useful"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if first.Useful[0] != u {
+		t.Errorf("update changed an earlier state's marks: %+v", first.Useful)
+	}
+	if got := newPendingStore(s).get("o/r#1").Useful; !reflect.DeepEqual(got, []pendingUseful{{pendingCheck{"f0", "a.go", 3, "d"}, "not_useful"}}) {
+		t.Errorf("reloaded %+v", got)
+	}
+}

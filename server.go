@@ -206,7 +206,9 @@ type checkItem struct {
 	// From the pending review (withPending): the row's checked mark, its draft (the suggested comment
 	// when it has none) and the draft's state.
 	Checked bool
+	Useful  string // the usefulness mark: "useful", "not_useful" or ""
 	Draft   pendingDraft
+	Stats   bool // collect_comment_stats: the point body shows the usefulness marks
 	State   string
 	// The point body's Previous / Next targets: the neighbours' ids, prefixed by Anchor ("pt-" in the list, "d-" in the diff).
 	Prev, Next, Anchor string
@@ -316,6 +318,9 @@ func replyable(tl threadList, id string) bool {
 // matching draft gets an unsaved Suggestion; a finding posted by v1 shows as Posted.
 func withPending(it checkItem, p pendingPR, commit string) checkItem {
 	it.Checked = p.checkedAt(it) >= 0
+	if i := p.usefulAt(it); i >= 0 {
+		it.Useful = p.Useful[i].Value
+	}
 	it.Draft = pendingDraft{ID: it.ID, File: it.File, Line: it.Line, Commit: commit, SourceText: it.Text, Text: it.Comment}
 	if i := p.draftAt(it, commit); i >= 0 {
 		it.Draft = p.Drafts[i]
@@ -1321,6 +1326,9 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		if known && st.Status == statusDone {
 			rep := newReport(pr.Repo, pr.Number, st)
 			items, comments = checkItems(rep, st, pend), commentItems(rep, pend, st.HeadSHA)
+			for i := range items {
+				items[i].Stats = ch.get().CollectCommentStats
+			}
 		}
 		for _, it := range slices.Concat(items, comments) {
 			if it.Draft.InReview && it.Draft.PostedURL == "" {
@@ -1750,10 +1758,12 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		all := slices.Concat(d.Items, d.Comments)
 		d.CheckedN, d.InReview = pendingCounts(all)
 		d.InReview += p.replyCount()
+		row := withPending(it, p, st.HeadSHA) // a point generated from a finding is not listed; a deleted line comment
 		if i := slices.IndexFunc(all, func(x checkItem) bool { return x.ID == it.ID }); i >= 0 {
-			return all[i], d
+			row = all[i]
 		}
-		return withPending(it, p, st.HeadSHA), d // a point generated from a finding is not listed; a deleted line comment
+		row.Stats = commentNo(row.ID) == 0 && ch.get().CollectCommentStats
+		return row, d
 	}
 	// changePending applies fn to the pending review of the row of r and answers with template name,
 	// given the changed row and the list counts. fn gets the row as the pending review it changes shows it.
@@ -1761,7 +1771,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 	changePending := func(w http.ResponseWriter, r *http.Request, name string, comments bool, fn func(p *pendingPR, it checkItem) error) {
 		if pr, ok := pathPR(r); ok && stale(r, pr) {
 			editor := ""
-			if name != "checked" {
+			if name != "checked" && name != "useful" {
 				editor = r.PathValue("id")
 			}
 			writeStale(w, editor)
@@ -1878,6 +1888,25 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			}
 			if v == "1" {
 				p.Checked = append(p.Checked, pendingCheck{ID: it.ID, File: it.File, Line: it.Line, Text: it.Text})
+			}
+			return nil
+		})
+	})
+	mux.HandleFunc("POST /pr/{owner}/{name}/{number}/points/{id}/useful", func(w http.ResponseWriter, r *http.Request) {
+		if !ch.get().CollectCommentStats {
+			http.NotFound(w, r)
+			return
+		}
+		v := r.PostFormValue("useful")
+		changePending(w, r, "useful", false, func(p *pendingPR, it checkItem) error {
+			if v != "useful" && v != "not_useful" && v != "" {
+				return &statusError{http.StatusBadRequest, "useful must be useful, not_useful or empty"}
+			}
+			if i := p.usefulAt(it); i >= 0 {
+				p.Useful = slices.Delete(p.Useful, i, i+1)
+			}
+			if v != "" {
+				p.Useful = append(p.Useful, pendingUseful{pendingCheck{ID: it.ID, File: it.File, Line: it.Line, Text: it.Text}, v})
 			}
 			return nil
 		})

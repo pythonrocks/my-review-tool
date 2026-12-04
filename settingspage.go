@@ -28,18 +28,19 @@ type settingsStep struct {
 }
 
 type settingsData struct {
-	First       bool   // first launch: no config file yet
-	Agent       string // the preselected agent, "" for none
-	Mixed       bool   // the steps use different agents
-	Steps       []settingsStep
-	Repos       []string
-	Error       string // why Save failed
-	ConfigPath  string
-	OOB         bool   // the agent section is an htmx out-of-band swap
-	Tab         string // the step key of the selected prompt tab
-	SkillsDir   string // skills_dir as written in the file
-	ShowDebug   bool
-	FieldErrors map[string]string // a save error by form field name
+	First        bool   // first launch: no config file yet
+	Agent        string // the preselected agent, "" for none
+	Mixed        bool   // the steps use different agents
+	Steps        []settingsStep
+	Repos        []string
+	Error        string // why Save failed
+	ConfigPath   string
+	OOB          bool   // the agent section is an htmx out-of-band swap
+	Tab          string // the step key of the selected prompt tab
+	SkillsDir    string // skills_dir as written in the file
+	ShowDebug    bool
+	CommentStats bool              // collect_comment_stats
+	FieldErrors  map[string]string // a save error by form field name
 }
 
 // builtinPrompts are the embedded prompts by step key.
@@ -51,7 +52,7 @@ var builtinPrompts = map[string]string{"code_review": codeReviewPrompt, "securit
 func (h *configHolder) settingsData(first bool, agent *string, repos []string, prompts, models map[string]string, skillsDir *string) settingsData {
 	cfg := h.get()
 	s := cfg.Steps
-	d := settingsData{First: first, Tab: "code_review", Repos: cfg.Repositories, ConfigPath: h.path, SkillsDir: cfg.skillsDirRaw, ShowDebug: cfg.ShowDebug, Steps: []settingsStep{
+	d := settingsData{First: first, Tab: "code_review", Repos: cfg.Repositories, ConfigPath: h.path, SkillsDir: cfg.skillsDirRaw, ShowDebug: cfg.ShowDebug, CommentStats: cfg.CollectCommentStats, Steps: []settingsStep{
 		{Key: "code_review", Label: "Code review", Agent: s.CodeReview.Agent, Prompt: s.CodeReview.Prompt, Model: s.CodeReview.Model},
 		{Key: "security_review", Label: "Security review", Agent: s.SecurityReview.Agent, Prompt: s.SecurityReview.Prompt, Model: s.SecurityReview.Model},
 		{Key: "architectural_review", Label: "Architectural review", Agent: s.ArchitecturalReview.Agent, Prompt: s.ArchitecturalReview.Prompt, Model: s.ArchitecturalReview.Model},
@@ -194,7 +195,8 @@ func registerSettings(mux *http.ServeMux, ch *configHolder) {
 			RiskAssessmentModel: r.PostFormValue("model_risk_assessment"),
 			Reconciliation:      r.PostFormValue("prompt_reconciliation"), ReconciliationModel: r.PostFormValue("model_reconciliation"),
 			ArchitecturalReview: r.PostFormValue("prompt_architectural_review"), ArchitecturalReviewModel: r.PostFormValue("model_architectural_review"),
-			Chat: r.PostFormValue("prompt_chat"), ShowDebug: r.PostFormValue("show_debug") == "1"}
+			Chat: r.PostFormValue("prompt_chat"), ShowDebug: r.PostFormValue("show_debug") == "1",
+			CollectCommentStats: r.PostFormValue("collect_comment_stats") == "1"}
 		_, err := ch.saveAndApply(r.Context(), in)
 		if err == nil {
 			seeOther(w, r, "/")
@@ -212,7 +214,7 @@ func registerSettings(mux *http.ServeMux, ch *configHolder) {
 			map[string]string{"code_review": in.CodeReviewModel, "security_review": in.SecurityReviewModel, "architectural_review": in.ArchitecturalReviewModel,
 				"risk_assessment": in.RiskAssessmentModel, "reconciliation": in.ReconciliationModel},
 			&in.SkillsDir)
-		d.ShowDebug = in.ShowDebug
+		d.ShowDebug, d.CommentStats = in.ShowDebug, in.CollectCommentStats
 		d.Error = err.Error()
 		var fe fieldError
 		if errors.As(err, &fe) {
