@@ -69,6 +69,16 @@ CREATE TABLE review_step_counts (
   status TEXT NOT NULL CHECK (status IN ('done','failed','cancelled')),
   error_kind TEXT CHECK (error_kind IN ('timeout','cancelled','not_found','exit','agent_error','bad_output','other')),
   app_version TEXT NOT NULL, PRIMARY KEY (chat_id, seq)) STRICT;`,
+	`CREATE TABLE review_comment_outcomes (
+  repo TEXT NOT NULL, number INTEGER NOT NULL, result_id TEXT NOT NULL, point_id TEXT NOT NULL,
+  head_sha TEXT NOT NULL, run_id TEXT REFERENCES ai_runs(run_id), submitted_at TEXT NOT NULL,
+  step TEXT NOT NULL, severity TEXT,
+  ai_suggested INTEGER NOT NULL CHECK (ai_suggested IN (0,1)),
+  outcome TEXT NOT NULL CHECK (outcome IN ('accepted','accepted_modified','not_accepted')),
+  usefulness TEXT CHECK (usefulness IN ('useful','not_useful')),
+  app_version TEXT NOT NULL,
+  PRIMARY KEY (repo, number, result_id, point_id)
+) STRICT;`,
 }
 
 // runRecord is one finished or dropped workflow run. Outcome is done, failed or cancelled (dropped).
@@ -88,7 +98,17 @@ type reviewRecord struct {
 	Total, Checked, Own, Replies int
 	Risk, Recommendation         string
 	Uncertain                    bool
-	Steps                        []stepCount // in order of first row
+	Steps                        []stepCount      // in order of first row
+	Outcomes                     []commentOutcome // collect_comment_stats on and a confirmed submit; else nil
+}
+
+// commentOutcome is what became of one "What to check" row (f<i>, p<i> or g<i>) of the result ResultID in a
+// submitted review: no text, file or line.
+type commentOutcome struct {
+	ResultID, PointID, Step, Severity string // Severity "": none (a point of interest)
+	Suggested                         bool   // Comment != Text
+	Outcome                           string // accepted, accepted_modified or not_accepted
+	Useful                            string // useful, not_useful or "" (no mark)
 }
 
 // stepCount is the "What to check" rows of one step (ai_steps.step) in a submitted review.
@@ -299,7 +319,7 @@ func (m *metricsDB) insert(r runRecord) error {
 	return tx.Commit()
 }
 
-// insertReview writes r and its step rows in one transaction. A run_id missing from ai_runs is stored as NULL.
+// insertReview writes r, its step rows and its comment outcomes (upserted per result and point) in one transaction. A run_id missing from ai_runs is stored as NULL.
 func (m *metricsDB) insertReview(r reviewRecord) error {
 	var sugg, acc, mod int
 	for _, c := range r.Steps {
@@ -330,6 +350,20 @@ func (m *metricsDB) insertReview(r reviewRecord) error {
 	}
 	for _, c := range r.Steps {
 		if _, err := tx.Exec(`INSERT INTO review_step_counts VALUES (?,?,?,?,?)`, id, c.Step, c.Suggested, c.Accepted, c.Modified); err != nil {
+			return err
+		}
+	}
+	for _, o := range r.Outcomes {
+		suggested := 0
+		if o.Suggested {
+			suggested = 1
+		}
+		if _, err := tx.Exec(`INSERT INTO review_comment_outcomes VALUES (?,?,?,?,?,(SELECT run_id FROM ai_runs WHERE run_id = ?),?,?,?,?,?,?,?)
+ON CONFLICT (repo, number, result_id, point_id) DO UPDATE SET head_sha = excluded.head_sha, run_id = excluded.run_id,
+  submitted_at = excluded.submitted_at, step = excluded.step, severity = excluded.severity, ai_suggested = excluded.ai_suggested,
+  outcome = excluded.outcome, usefulness = excluded.usefulness, app_version = excluded.app_version`,
+			r.Repo, r.Number, o.ResultID, o.PointID, r.HeadSHA, r.RunID, dbTime(r.SubmittedAt), o.Step, nullStr(o.Severity),
+			suggested, o.Outcome, nullStr(o.Useful), version); err != nil {
 			return err
 		}
 	}

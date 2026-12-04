@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -813,5 +814,118 @@ func TestReviewSubmitSlowDiff(t *testing.T) {
 	}
 	if rv := fs.calls[0]; len(rv.Comments) != 4 {
 		t.Errorf("submitted %+v, want all 4 comments inline", rv)
+	}
+}
+
+// outcomeSetup is submitSetup with collect_comment_stats set to stats and a timeout-capable fake submit.
+func outcomeSetup(t *testing.T, stats bool) (http.Handler, *reviewQueue, *job, *fakeSubmit) {
+	cfg, p, q, j := doneSetup(t)
+	if err := os.MkdirAll(q.pending.dir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg.CollectCommentStats = stats
+	j.Metrics = &reviewMetrics{RunID: "run1"}
+	fs := &fakeSubmit{}
+	h := fresh(q, newHandler(newConfigHolder(cfg, "myreview.json"), p, q, fs.submit, notApproved, offlineFiles, noContent, noThreads, noResolve))
+	if _, err := q.pending.update("a/b#3", func(pp *pendingPR) error {
+		pp.Useful = []pendingUseful{{pendingCheck{"f4", "dir/a b#?%.go", 7, "crit\nsecond line"}, "useful"}, {pendingCheck{"p2", "dir/a b#?%.go", 7, "first"}, "not_useful"}}
+		pp.Drafts = []pendingDraft{
+			{ID: "f4", File: "dir/a b#?%.go", Line: 7, Commit: "abc123", SourceText: "crit\nsecond line", Text: "Please fix crit.", InReview: true},
+			{ID: "p2", File: "dir/a b#?%.go", Line: 7, Commit: "abc123", SourceText: "first", Text: "Why first, really?", Edited: true, InReview: true},
+			{ID: "f5", File: "a.go", Line: 9, Commit: "abc123", SourceText: "a9", Text: " a9\n", Edited: true, InReview: true}, // restored
+			{ID: "c1", File: "a.go", Line: 1, Commit: "abc123", Text: "mine", InReview: true},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return h, q, j, fs
+}
+
+// TestReviewRecordedOutcomes: with collect_comment_stats on, every row (not the line comment) gets an outcome
+// decided by the text and its mark; a second submit of the same result upserts; off or timed out records none.
+func TestReviewRecordedOutcomes(t *testing.T) {
+	h, q, _, _ := outcomeSetup(t, true)
+	got := captureReviews(q)
+	if code, body, _ := postReview(h, reviewForm(q, "COMMENT")); code != http.StatusOK {
+		t.Fatalf("submit = %d %q", code, body)
+	}
+	rid := resultID(q.statuses()["a/b#3"])
+	r := (*got)[0]
+	byID := map[string]commentOutcome{}
+	for _, o := range r.Outcomes {
+		if o.ResultID != rid {
+			t.Fatalf("result id %q", o.ResultID)
+		}
+		byID[o.PointID] = o
+	}
+	if len(r.Outcomes) != r.Total || len(byID) != 8 || byID["c1"] != (commentOutcome{}) {
+		t.Fatalf("outcomes %+v", r.Outcomes)
+	}
+	for id, want := range map[string]commentOutcome{
+		"f4": {rid, "f4", "code review", "Critical", true, "accepted", "useful"},
+		"p2": {rid, "p2", "risk assessment", "", true, "accepted_modified", "not_useful"},
+		"f5": {rid, "f5", "code review", "High", false, "accepted", ""},
+		"f0": {rid, "f0", "security review", "Low", false, "not_accepted", ""},
+	} {
+		if byID[id] != want {
+			t.Errorf("%s = %+v, want %+v", id, byID[id], want)
+		}
+	}
+
+	// round 2: f0 is posted edited, f4's mark flips; f4 stays accepted
+	if _, err := q.pending.update("a/b#3", func(pp *pendingPR) error {
+		pp.Useful[0].Value = "not_useful"
+		pp.Drafts = append(pp.Drafts, pendingDraft{ID: "f0", File: "z.go", Line: 1, Commit: "abc123", SourceText: "sec low", Text: "sec low!", Edited: true, InReview: true})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code, body, _ := postReview(h, reviewForm(q, "COMMENT")); code != http.StatusOK || len(*got) != 2 {
+		t.Fatalf("second submit = %d %q", code, body)
+	}
+	dir := t.TempDir()
+	m := openTestDB(t, dir)
+	m.record(sampleRun("run1", time.Now()))
+	m.recordReview(r)
+	m.recordReview((*got)[1])
+	m.close(5 * time.Second)
+	db := readDB(t, dir)
+	if n := count(t, db, "review_comment_outcomes"); n != 8 {
+		t.Fatalf("%d outcome rows, want 8", n)
+	}
+	rows, err := db.Query(`SELECT point_id, outcome, COALESCE(usefulness, ''), repo, number, head_sha, run_id, step FROM review_comment_outcomes WHERE point_id IN ('f0','f4','p2','f5') ORDER BY point_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for rows.Next() {
+		var id, out, use, repo, head, run, step string
+		var num int
+		rows.Scan(&id, &out, &use, &repo, &num, &head, &run, &step)
+		lines = append(lines, fmt.Sprintf("%s %s %s %s#%d %s %s %s", id, out, use, repo, num, head, run, step))
+	}
+	want := []string{"f0 accepted_modified  a/b#3 abc123 run1 security review", "f4 accepted not_useful a/b#3 abc123 run1 code review",
+		"f5 accepted  a/b#3 abc123 run1 code review", "p2 accepted_modified not_useful a/b#3 abc123 run1 risk assessment"}
+	if !reflect.DeepEqual(lines, want) {
+		t.Fatalf("rows\n%s", strings.Join(lines, "\n"))
+	}
+
+	// setting off: the submission is recorded, the outcomes are not
+	h, q, _, _ = outcomeSetup(t, false)
+	got = captureReviews(q)
+	if code, body, _ := postReview(h, reviewForm(q, "COMMENT")); code != http.StatusOK || len(*got) != 1 || (*got)[0].Outcomes != nil || (*got)[0].Total != 8 {
+		t.Fatalf("off: %d %q %+v", code, body, *got)
+	}
+
+	// timed out: uncertain, no outcomes
+	defer func(d time.Duration) { reviewTimeout = d }(reviewTimeout)
+	reviewTimeout = 10 * time.Millisecond
+	h, q, _, fs := outcomeSetup(t, true)
+	got = captureReviews(q)
+	fs.fn = func(ctx context.Context) (string, error) { <-ctx.Done(); return "", errors.New("gh timed out") }
+	postReview(h, reviewForm(q, "COMMENT"))
+	if len(*got) != 1 || !(*got)[0].Uncertain || (*got)[0].Outcomes != nil {
+		t.Fatalf("timed out: %+v", *got)
 	}
 }
