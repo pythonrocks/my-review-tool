@@ -255,6 +255,22 @@ The **Statistics** link in the dashboard header, before Settings, opens a summar
 
 A range with no runs, steps or chat answers shows `No AI activity in this range.` When `metrics.db` could not be opened, the page says so; see `myreview.log`.
 
+Under the title, **AI** and **Your reviews** switch between this view and [Your reviews](#your-reviews-statistics) (`/stats/reviews`), keeping the range.
+
+### Your reviews statistics
+
+The **Your reviews** view sums the [reviews you submitted](#your-reviews) in the range. The range works as for AI: the same presets, 7d by default, each ending now, in the URL (`/stats/reviews?range=1h`). A review counts when it was submitted in the range; a submit whose outcome is `uncertain` (GitHub did not answer in time) never counts.
+
+- **Reviews submitted**: the submits, as total, approvals, change requests and comments, and the number of PRs. A PR reviewed in several rounds counts once in PRs and once per submit in the rest.
+- **Speed**: the median and p95 time from opening the details page to submitting, over the reviews that have one, with how many of them do. The median of an even count is the average of the two middle values; p95 is the nearest rank, so with few reviews it is the slowest. `—` when no review is timed.
+- **Checking**: the "What to check" rows with a checked mark, of all rows, and the share.
+- **AI suggestions**: per step, then Total: the rows with an AI suggested comment, the drafts posted unchanged and after edits, and Used, the posted ones as a share of the suggested (`—` with none suggested). These count each submit by the draft's Edited flag, and drafts on rows without a suggestion count too, so Used can pass 100%.
+- **Your own input**: your own line comments and thread replies posted.
+- **Comment outcomes and usefulness**: per step, then Total: the points, accepted, accepted after edits, not accepted, 👍, 👎, no mark, and Useful, 👍 as a share of 👍 + 👎 (`—` with no marks). Each point has one row, counted at the latest submit that wrote it. Outcomes compare the posted text with the suggestion, so a comment edited back to the suggestion counts as accepted; this can differ from AI suggestions above. The table needs **Collect comment statistics** on in Settings; without its rows the section says so.
+- **By risk**: the reviews and their median time to submit per risk: High, Medium, Low, any other value, then None for reviews without a done result.
+
+A range with no counted submits shows `No reviews submitted in this range.`
+
 ## AI metrics
 
 Every run that started is also recorded, for good, in `<MYREVIEW_DATA_DIR>/metrics.db`, an SQLite database (mode 0600), and so is every review you submit (see [Your reviews](#your-reviews)). This includes failed runs and dropped ones (a Re-run, a new commit, a closed PR, or quitting), which count with outcome `cancelled` because they cost money too. Nothing is ever deleted from it: closing a PR, pruning results and deleting result files leave it alone, and it has no size cap or retention. Delete the file to start over. The details page never reads it; the [Statistics](#statistics) page reads it read-only.
@@ -289,7 +305,7 @@ FROM ai_runs r JOIN ai_step_models m USING (run_id) GROUP BY 1, 2 ORDER BY 1, 2;
 
 ### Your reviews
 
-Each review you submit (see [Submitting a review](#submitting-a-review)) adds one row to `review_submissions`, so a PR reviewed in several rounds has one row per submit. Only counts go in: no comment text, summaries, file paths, line numbers, thread ids or code.
+Each review you submit (see [Submitting a review](#submitting-a-review)) adds one row to `review_submissions` (summed on the [Your reviews statistics](#your-reviews-statistics) page), so a PR reviewed in several rounds has one row per submit. Only counts go in: no comment text, summaries, file paths, line numbers, thread ids or code.
 
 - `review_submissions`: `id`, `submitted_at`, `repo`, `number`, `head_sha` (the commit the review was posted on), `run_id` (the AI run whose result you reviewed, joins `ai_runs`; NULL without a done result or when that run is not in the database), `event` (`APPROVE`, `REQUEST_CHANGES`, `COMMENT`), `opened_at`, `seconds_to_submit`, `points_total` (the "What to check" rows), `points_checked` (rows with a checked mark), `ai_suggested` (rows with a comment the agent suggested, not the description or reason it falls back to), `accepted_as_is` and `modified` (row drafts posted unedited and edited), `own_comments` (your line comments posted), `replies` (thread replies posted, plus 1 for a reply to the conversation), `risk`, `recommendation`, `uncertain` and `app_version`. Without a done result `points_*`, `ai_suggested`, `risk` and `recommendation` are 0 or NULL.
 - `review_step_counts`, one row per step that has "What to check" rows in the review: `submission_id` (`review_submissions.id`), `step` (`code review`, `security review`, `architectural review`, `risk assessment` for points of interest or `reconciliation` for merged rows, the same values as `ai_steps.step`), `suggested`, `accepted_as_is` and `modified`. A submission's `ai_suggested`, `accepted_as_is` and `modified` are the sums over its step rows; `own_comments` and `replies` have no step.
