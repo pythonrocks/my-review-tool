@@ -212,7 +212,7 @@ func TestMetricsDBReadmeQueries(t *testing.T) {
 		t.Fatal(err)
 	}
 	queries := regexp.MustCompile(`(?s)sqlite3 -readonly "<data dir>/metrics\.db" "\n(.*?)"\n`).FindAllStringSubmatch(string(readme), -1)
-	if len(queries) != 6 {
+	if len(queries) != 7 {
 		t.Fatalf("%d user guide queries", len(queries))
 	}
 	dir := t.TempDir()
@@ -234,6 +234,14 @@ func TestMetricsDBReadmeQueries(t *testing.T) {
 		if r.SubmittedAt.Equal(oct.Add(time.Hour)) {
 			r.Uncertain = true
 		}
+		switch r.SubmittedAt { // usefulness: code review 2 of 3 marked rows useful, risk assessment 1 of 1
+		case oct.Add(time.Minute):
+			r.Outcomes = []commentOutcome{{"res1", "f0", "code review", "High", true, "accepted", "useful"},
+				{"res1", "f1", "code review", "Low", true, "not_accepted", "not_useful"}, {"res1", "f2", "code review", "Low", true, "not_accepted", ""},
+				{"res1", "p0", "risk assessment", "", false, "accepted", "useful"}}
+		case nov.Add(30 * time.Second):
+			r.Outcomes = []commentOutcome{{"res2", "f0", "code review", "High", true, "accepted_modified", "useful"}}
+		}
 		m.recordReview(r)
 	}
 	m.close(5 * time.Second)
@@ -245,6 +253,7 @@ func TestMetricsDBReadmeQueries(t *testing.T) {
 		"2026-10|2|90;2026-11|3|300",
 		"2026-10|6|2|2|4|67;2026-11|12|4|4|8|67",
 		"code review|sha-claude|10|5|0|50;risk assessment|sha-claude|5|0|5|100",
+		"code review|sha-claude|3|67;risk assessment|sha-claude|1|100",
 	}
 	for i, q := range queries {
 		rows, err := db.Query(q[1])
@@ -329,7 +338,7 @@ INSERT INTO ai_steps (run_id, seq, step, agent, started_at, finished_at, wall_ms
 		db := readDB(t, dir)
 		var v int
 		db.QueryRow("PRAGMA user_version").Scan(&v)
-		if v != 4 || count(t, db, "ai_chat_answers") != 1 || count(t, db, "ai_runs") != 2 || count(t, db, "ai_steps") != 4 || count(t, db, "review_submissions") != 1 || count(t, db, "review_step_counts") != 2 {
+		if v != len(migrations) || count(t, db, "ai_chat_answers") != 1 || count(t, db, "ai_runs") != 2 || count(t, db, "ai_steps") != 4 || count(t, db, "review_submissions") != 1 || count(t, db, "review_step_counts") != 2 {
 			t.Fatalf("from %d: version %d, runs %d, steps %d, reviews %d", from, v, count(t, db, "ai_runs"), count(t, db, "ai_steps"), count(t, db, "review_submissions"))
 		}
 		var old, cur sql.NullString
@@ -450,5 +459,77 @@ func TestMetricsDBChatRows(t *testing.T) {
 	}
 	if count(t, db, "ai_runs") != 0 || count(t, db, "ai_steps") != 0 {
 		t.Error("a chat answer wrote review rows")
+	}
+}
+
+// TestMetricsDBMigrates4 migrates a version 4 file with rows in every table to 5, keeping every row.
+func TestMetricsDBMigrates4(t *testing.T) {
+	all := migrations
+	defer func() { migrations = all }()
+	dir := t.TempDir()
+	migrations = all[:4]
+	m := openTestDB(t, dir)
+	m.record(sampleRun("r1", time.Now()))
+	m.recordReview(sampleReview("r1", time.Now()))
+	m.recordChat(sampleChat(0, nil))
+	m.close(5 * time.Second)
+	tables := []string{"ai_runs", "ai_steps", "ai_step_models", "review_submissions", "review_step_counts", "ai_chat_answers"}
+	before := map[string]int{}
+	for _, tb := range tables {
+		if before[tb] = count(t, readDB(t, dir), tb); before[tb] == 0 {
+			t.Fatalf("no %s rows", tb)
+		}
+	}
+	migrations = all
+	openTestDB(t, dir).close(5 * time.Second)
+	db := readDB(t, dir)
+	var v int
+	db.QueryRow("PRAGMA user_version").Scan(&v)
+	if v != 5 || count(t, db, "review_comment_outcomes") != 0 {
+		t.Fatalf("version %d", v)
+	}
+	for _, tb := range tables {
+		if count(t, db, tb) != before[tb] {
+			t.Errorf("%s: %d rows, want %d", tb, count(t, db, tb), before[tb])
+		}
+	}
+}
+
+// TestMetricsDBCommentOutcomes: outcome rows are upserted per result and point, a run missing from ai_runs is NULL,
+// and the CHECK constraints refuse other values.
+func TestMetricsDBCommentOutcomes(t *testing.T) {
+	dir := t.TempDir()
+	at := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	m := openTestDB(t, dir)
+	r := sampleReview("nope", at)
+	r.Outcomes = []commentOutcome{{"res1", "f0", "code review", "High", true, "not_accepted", ""}, {"res1", "p0", "risk assessment", "", false, "accepted", "useful"}}
+	m.recordReview(r)
+	r2 := sampleReview("nope", at.Add(time.Hour))
+	r2.Outcomes = []commentOutcome{{"res1", "f0", "code review", "High", true, "accepted_modified", "not_useful"}, {"res2", "f0", "code review", "Low", false, "accepted", ""}}
+	m.recordReview(r2)
+	m.close(5 * time.Second)
+	db := readDB(t, dir)
+	if n := count(t, db, "review_comment_outcomes"); n != 3 {
+		t.Fatalf("%d rows, want 3", n)
+	}
+	var out, use, sub string
+	var run, sev sql.NullString
+	db.QueryRow(`SELECT outcome, usefulness, submitted_at, run_id FROM review_comment_outcomes WHERE result_id='res1' AND point_id='f0'`).Scan(&out, &use, &sub, &run)
+	if out != "accepted_modified" || use != "not_useful" || sub != dbTime(at.Add(time.Hour)) || run.Valid {
+		t.Fatalf("upserted row %s %s %s %v", out, use, sub, run)
+	}
+	var u sql.NullString
+	db.QueryRow(`SELECT severity, usefulness FROM review_comment_outcomes WHERE point_id='p0'`).Scan(&sev, &u)
+	if sev.Valid || u.String != "useful" {
+		t.Fatalf("p0 severity %v usefulness %v", sev, u)
+	}
+	for _, bad := range []string{
+		`INSERT INTO review_comment_outcomes VALUES ('o/r',1,'x','f9','abc',NULL,'t','code review',NULL,0,'posted',NULL,'v')`,
+		`INSERT INTO review_comment_outcomes VALUES ('o/r',1,'x','f9','abc',NULL,'t','code review',NULL,0,'accepted','meh','v')`,
+		`INSERT INTO review_comment_outcomes VALUES ('o/r',1,'x','f9','abc',NULL,'t','code review',NULL,2,'accepted',NULL,'v')`,
+	} {
+		if _, err := db.Exec(bad); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
 	}
 }

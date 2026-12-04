@@ -495,7 +495,7 @@ func lookupItem(r report, st jobStatus, p pendingPR, id string) (checkItem, bool
 
 // newReviewRecord counts a review of pr on commit sending drafts and replies, with st's rows items
 // (nil without a done result). A row's step is its finding's ("reconciliation" for a group), or "risk assessment"
-// for a point of interest.
+// for a point of interest. With collect_comment_stats on (the rows' Stats) each row also gets a commentOutcome.
 func newReviewRecord(pr pullRequest, commit, event string, st jobStatus, known bool, pend pendingPR, items []checkItem, drafts []pendingDraft, replies int) reviewRecord {
 	r := reviewRecord{Repo: pr.Repo, Number: pr.Number, HeadSHA: commit, Event: event, OpenedAt: pend.OpenedAt, Total: len(items), Replies: replies}
 	if known && st.Status == statusDone {
@@ -505,6 +505,7 @@ func newReviewRecord(pr pullRequest, commit, event string, st jobStatus, known b
 		r.Risk, r.Recommendation = st.Risk, st.Recommendation
 	}
 	r.Checked, _ = pendingCounts(items)
+	rid := resultID(st)
 	for _, d := range drafts {
 		if commentNo(d.ID) > 0 {
 			r.Own++
@@ -521,12 +522,25 @@ func newReviewRecord(pr pullRequest, commit, event string, st jobStatus, known b
 		if it.Comment != it.Text {
 			c.Suggested++
 		}
-		if it.Draft.InReview && it.Draft.PostedURL == "" { // sent: the same test reviewState uses for drafts
+		sent := it.Draft.InReview && it.Draft.PostedURL == "" // the same test reviewState uses for drafts
+		if sent {
 			if it.Draft.Edited {
 				c.Modified++
 			} else {
 				c.Accepted++
 			}
+		}
+		if it.Stats && rid != "" {
+			o := commentOutcome{ResultID: rid, PointID: it.ID, Step: step, Severity: it.Finding.Severity,
+				Suggested: it.Comment != it.Text, Outcome: "not_accepted", Useful: it.Useful}
+			if sent || it.Draft.PostedURL != "" {
+				// the text, not Edited, decides: a draft restored to the AI text counts as accepted
+				o.Outcome = "accepted"
+				if strings.TrimSpace(it.Draft.Text) != strings.TrimSpace(it.Comment) {
+					o.Outcome = "accepted_modified"
+				}
+			}
+			r.Outcomes = append(r.Outcomes, o)
 		}
 	}
 	return r
@@ -2104,6 +2118,9 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		if q.recordReview != nil {
 			rr := newReviewRecord(pr, commit, event, st, known, pend, items, drafts, sentReplies)
 			rr.SubmittedAt, rr.Uncertain = time.Now().UTC(), timedOut
+			if timedOut { // the comments may not have been posted
+				rr.Outcomes = nil
+			}
 			q.recordReview(rr)
 		}
 		// on success the drafts are posted; on a timeout the review may be posted, so only rev grows to refuse a blind resubmit
