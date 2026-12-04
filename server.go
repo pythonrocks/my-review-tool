@@ -1502,11 +1502,22 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			withThreads(d.Items, all, tl.Threads, pr.Repo, pr.Number, pend)
 			withThreads(d.Comments, all, tl.Threads, pr.Repo, pr.Number, pend)
 		}
-		// one deadline for the marks' diff fetch and the approval check, so the page waits at most approvedCheckTimeout
+		// the marks' diff fetch and the approval check run concurrently under one deadline, so the page waits at most
+		// approvedCheckTimeout and a slow diff cannot use up the approval check's time
 		ctx, cancel := context.WithTimeout(r.Context(), approvedCheckTimeout)
 		defer cancel()
+		var approvedErr error
+		approvedDone := make(chan struct{})
+		go func() {
+			defer close(approvedDone)
+			d.Approved, approvedErr = approved(ctx, pr.Repo, pr.Number, login, pr.HeadSHA)
+		}()
 		if d.View == "list" {
 			markOutside(ctx, pr, st, known, d.Items, d.Comments)
+		}
+		<-approvedDone
+		if approvedErr != nil {
+			d.ApprovedError = approvedErr.Error()
 		}
 		if known && st.Status == statusDone {
 			d.CheckedN, d.InReview = pendingCounts(slices.Concat(d.Items, d.Comments))
@@ -1516,9 +1527,6 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			sum := strings.TrimSpace(st.Summary)
 			d.LongSummary = strings.Count(sum, "\n") >= 2 || utf8.RuneCountInString(sum) > 240
 			d.Compact = st.Risk == "Low" && len(reasons) == 0 && d.InReview == 0
-		}
-		if d.Approved, err = approved(ctx, pr.Repo, pr.Number, login, pr.HeadSHA); err != nil {
-			d.ApprovedError = err.Error()
 		}
 		d.Chat = newChatView(pr, q.chat.transcript(prKey(pr)))
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

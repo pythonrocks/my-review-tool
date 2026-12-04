@@ -809,3 +809,37 @@ func TestOutsideDiffBadge(t *testing.T) {
 	_, body = send(h, http.MethodGet, "/pr/a/b/3", nil)
 	mustContain(t, body, `<span> (on 0123456)</span></span><span class="point-meta">`) // no badge after its point-loc
 }
+
+// The marks' diff fetch and the approval check run at the same time: the files fake answers only once the approval
+// fake has been called, so run one after the other they would time out, with no marks or an approval alert.
+func TestOutsideDiffConcurrentWithApproval(t *testing.T) {
+	cfg, p, q, _ := doneSetup(t)
+	if err := os.MkdirAll(q.pending.dir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	called := make(chan struct{})
+	var once sync.Once
+	approvedFn := func(context.Context, string, int, string, string) (bool, error) {
+		once.Do(func() { close(called) })
+		return true, nil
+	}
+	f := &fakeGH{list: diffFiles(), text: "x\n"}
+	filesFn := func(ctx context.Context, repo string, n int) ([]prFile, error) {
+		select {
+		case <-called:
+			return f.filesFn(ctx, repo, n)
+		case <-time.After(approvedCheckTimeout + time.Second):
+			return nil, errors.New("approval check not started")
+		}
+	}
+	h := fresh(q, newHandler(newConfigHolder(cfg, "myreview.json"), p, q, nil, approvedFn, filesFn, f.contentFn, noThreads, noResolve))
+	start := time.Now()
+	_, body := send(h, http.MethodGet, "/pr/a/b/3", nil)
+	if took := time.Since(start); took > approvedCheckTimeout {
+		t.Errorf("page took %v", took)
+	}
+	mustContain(t, body, "outside diff")
+	if strings.Contains(body, "Could not check your approvals") {
+		t.Error("approval alert shown")
+	}
+}
