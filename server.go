@@ -2042,6 +2042,11 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		// The call outlives a closed tab so its outcome is always recorded.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), reviewTimeout)
 		defer cancel()
+		if len(rv.Comments) > 0 { // without the diff the payload goes unsplit and the 422 retry covers it
+			if d, err := diffs.get(ctx, pr.Repo, pr.Number, commit); err == nil {
+				rv = rv.splitOutside(d)
+			}
+		}
 		u, err := submit(ctx, pr.Repo, pr.Number, rv)
 		timedOut := err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)
 		if err != nil && !timedOut {
