@@ -212,7 +212,7 @@ func TestMetricsDBReadmeQueries(t *testing.T) {
 		t.Fatal(err)
 	}
 	queries := regexp.MustCompile(`(?s)sqlite3 -readonly "<data dir>/metrics\.db" "\n(.*?)"\n`).FindAllStringSubmatch(string(readme), -1)
-	if len(queries) != 6 {
+	if len(queries) != 7 {
 		t.Fatalf("%d user guide queries", len(queries))
 	}
 	dir := t.TempDir()
@@ -234,6 +234,14 @@ func TestMetricsDBReadmeQueries(t *testing.T) {
 		if r.SubmittedAt.Equal(oct.Add(time.Hour)) {
 			r.Uncertain = true
 		}
+		switch r.SubmittedAt { // usefulness: code review 2 of 3 marked rows useful, risk assessment 1 of 1
+		case oct.Add(time.Minute):
+			r.Outcomes = []commentOutcome{{"res1", "f0", "code review", "High", true, "accepted", "useful"},
+				{"res1", "f1", "code review", "Low", true, "not_accepted", "not_useful"}, {"res1", "f2", "code review", "Low", true, "not_accepted", ""},
+				{"res1", "p0", "risk assessment", "", false, "accepted", "useful"}}
+		case nov.Add(30 * time.Second):
+			r.Outcomes = []commentOutcome{{"res2", "f0", "code review", "High", true, "accepted_modified", "useful"}}
+		}
 		m.recordReview(r)
 	}
 	m.close(5 * time.Second)
@@ -245,6 +253,7 @@ func TestMetricsDBReadmeQueries(t *testing.T) {
 		"2026-10|2|90;2026-11|3|300",
 		"2026-10|6|2|2|4|67;2026-11|12|4|4|8|67",
 		"code review|sha-claude|10|5|0|50;risk assessment|sha-claude|5|0|5|100",
+		"code review|sha-claude|3|67;risk assessment|sha-claude|1|100",
 	}
 	for i, q := range queries {
 		rows, err := db.Query(q[1])
