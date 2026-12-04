@@ -451,3 +451,80 @@ func TestReviewStatsUnavailable(t *testing.T) {
 		t.Errorf("closed: %d %s", code, body)
 	}
 }
+
+func TestReviewStatsCharts(t *testing.T) {
+	m := openStatsDB(t)
+	cr := func(s, a, mod int) stepCount { return stepCount{"code review", s, a, mod} }
+	busy, quiet := statsNow.Add(-10*time.Minute), statsNow.Add(-30*time.Minute) // 16:20 and 16:00 local
+	seedReview(t, m, busy, 1, "APPROVE", 10, "High", false, cr(4, 2, 1))
+	seedReview(t, m, busy, 2, "REQUEST_CHANGES", 10, "High", false, cr(2, 1, 0))
+	seedReview(t, m, busy, 3, "COMMENT", 10, "High", false)
+	seedReview(t, m, quiet, 4, "COMMENT", 10, "High", false)
+	seedReview(t, m, busy, 5, "APPROVE", 10, "High", true, cr(9, 9, 9))                         // uncertain: not in any bucket
+	seedReview(t, m, statsNow.Add(-50*time.Hour), 6, "APPROVE", 10, "High", false, cr(1, 2, 0)) // Used over 100%
+
+	for _, r := range statsRanges {
+		d, err := m.reviewStats(context.Background(), statsNow, statsZone, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var n, sug, used int
+		for i, ev := range d.bucketEvents {
+			n, sug, used = n+ev[0]+ev[1]+ev[2], sug+d.bucketSuggested[i], used+d.bucketUsed[i]
+		}
+		if n != d.Total || sug != d.StepTotal.Suggested || used != d.StepTotal.Accepted+d.StepTotal.Modified {
+			t.Errorf("%s: buckets %d reviews %d/%d used, totals %+v %+v", r.Key, n, used, sug, d.Total, d.StepTotal)
+		}
+		for i, b := range d.EventChart.Bars {
+			var h float64
+			for _, s := range b.Segs {
+				h += s.H
+			}
+			if math.Abs(h-b.H) > 1e-9 || (b.H > 0 && math.Abs(b.Segs[0].Y+b.Segs[0].H-chartB) > 1e-9) {
+				t.Errorf("%s bucket %d: segments %+v for bar %v", r.Key, i, b.Segs, b.H)
+			}
+			if d.bucketSuggested[i] == 0 && (d.UsedChart.Bars[i].H != 0 || !strings.HasSuffix(b.Title, " · no AI suggestions")) {
+				t.Errorf("%s bucket %d: share bar %v, title %q", r.Key, i, d.UsedChart.Bars[i].H, b.Title)
+			}
+			if d.UsedChart.Bars[i].H > chartB-chartT+1e-9 {
+				t.Errorf("%s bucket %d: share bar %v over the plot", r.Key, i, d.UsedChart.Bars[i].H)
+			}
+		}
+	}
+
+	d, err := m.reviewStats(context.Background(), statsNow, statsZone, parseRange("1h"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titles []string
+	for _, b := range d.EventChart.Bars {
+		if !strings.Contains(b.Title, " 0 reviews") {
+			titles = append(titles, b.Title)
+		}
+	}
+	want := "Thu 3 Dec 16:00–16:05 · 1 review: 0 approve, 0 request changes, 1 comment · no AI suggestions|" +
+		"Thu 3 Dec 16:20–16:25 · 3 reviews: 1 approve, 1 request changes, 1 comment · 4 of 6 suggestions used (67%)"
+	if got := strings.Join(titles, "|"); got != want {
+		t.Errorf("titles\n got %s\nwant %s", got, want)
+	}
+	for i, b := range d.EventChart.Bars {
+		if b.Title != d.UsedChart.Bars[i].Title {
+			t.Errorf("bucket %d: titles differ", i)
+		}
+	}
+
+	code, body := statsPage(t, m, "/stats/reviews?range=7d")
+	for _, want := range []string{`<pattern id="ev-hatch"`, `<pattern id="ev-dots"`, `<span class="swatch ev-approve"></span>Approve`,
+		`<span class="swatch ev-changes"></span>Request changes`, `<span class="swatch ev-comment"></span>Comment`,
+		`<rect class="ev-approve"`, `<rect class="ev-changes"`, `<rect class="ev-comment"`, `<rect class="bar-used"`, ">200%</text>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if code != 200 || strings.Contains(body, "style=") || strings.Count(body, "<defs>") != 1 {
+		t.Errorf("page %d %s", code, body)
+	}
+	if _, body := statsPage(t, m, "/stats"); strings.Contains(body, "<defs>") || strings.Contains(body, "ev-") {
+		t.Errorf("AI view has event patterns: %s", body)
+	}
+}

@@ -55,10 +55,11 @@
 {{define "step"}}<tr{{if eq .Name "Total"}} class="total"{{end}}><th scope="row">{{.Name}}</th><td class="n">{{.Count}}</td><td class="n">{{.Failures}}</td><td class="n">{{ms .Avg}}</td><td class="n">{{ms .P95}}</td><td class="n">{{tok .In}}</td><td class="n">{{tok .Out}}</td><td class="n">{{tok .Cache}}</td><td class="n">{{.Cost}}</td></tr>
 {{end}}
 {{define "chart"}}<svg class="chart" viewBox="0 0 720 180" role="img" aria-label="{{.Label}}">
-{{range .YTicks}}<line class="grid" x1="56" x2="712" y1="{{printf "%.1f" .Pos}}" y2="{{printf "%.1f" .Pos}}"/><text class="axis" x="50" y="{{printf "%.1f" .Pos}}" text-anchor="end" dominant-baseline="middle">{{.Label}}</text>
+{{if .Stacked}}<defs><pattern id="ev-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="ev-hatch-bg" width="6" height="6"/><line class="ev-hatch-line" x1="1.5" y1="0" x2="1.5" y2="6"/></pattern><pattern id="ev-dots" width="5" height="5" patternUnits="userSpaceOnUse"><rect class="ev-dots-bg" width="5" height="5"/><circle class="ev-dots-dot" cx="2.5" cy="2.5" r="1.3"/></pattern></defs>
+{{end}}{{range .YTicks}}<line class="grid" x1="56" x2="712" y1="{{printf "%.1f" .Pos}}" y2="{{printf "%.1f" .Pos}}"/><text class="axis" x="50" y="{{printf "%.1f" .Pos}}" text-anchor="end" dominant-baseline="middle">{{.Label}}</text>
 {{end}}<line class="axis-line" x1="56" x2="712" y1="156" y2="156"/><text class="axis" x="50" y="156" text-anchor="end" dominant-baseline="middle">0</text>
 {{range .XTicks}}<text class="axis" x="{{printf "%.1f" .Pos}}" y="172" text-anchor="middle">{{.Label}}</text>
-{{end}}{{$cls := .Class}}{{range .Bars}}{{if .H}}<rect class="{{$cls}}" x="{{printf "%.1f" .BX}}" y="{{printf "%.1f" .Y}}" width="{{printf "%.1f" .BW}}" height="{{printf "%.1f" .H}}"/>{{end}}<rect class="hit" x="{{printf "%.1f" .X}}" y="10" width="{{printf "%.1f" .W}}" height="146"><title>{{.Title}}</title></rect>
+{{end}}{{$cls := .Class}}{{range .Bars}}{{$b := .}}{{if .Segs}}{{range .Segs}}<rect class="{{.Class}}" x="{{printf "%.1f" $b.BX}}" y="{{printf "%.1f" .Y}}" width="{{printf "%.1f" $b.BW}}" height="{{printf "%.1f" .H}}"/>{{end}}{{else if .H}}<rect class="{{$cls}}" x="{{printf "%.1f" .BX}}" y="{{printf "%.1f" .Y}}" width="{{printf "%.1f" .BW}}" height="{{printf "%.1f" .H}}"/>{{end}}<rect class="hit" x="{{printf "%.1f" .X}}" y="10" width="{{printf "%.1f" .W}}" height="146"><title>{{.Title}}</title></rect>
 {{end}}</svg>
 {{end}}
 {{define "reviews"}}{{if .Empty}}<section class="panel"><p>No reviews submitted in this range.</p></section>
@@ -105,6 +106,16 @@
 {{range .Risks}}<tr><th scope="row">{{.Name}}</th><td class="n">{{.Reviews}}</td><td class="n">{{.Median}}</td></tr>
 {{end}}</tbody>
 </table></div>
+</section>
+<section class="panel" aria-labelledby="evc-h">
+<h2 id="evc-h">Reviews per bucket</h2>
+<p class="legend"><span class="swatch ev-approve"></span>Approve <span class="swatch ev-changes"></span>Request changes <span class="swatch ev-comment"></span>Comment</p>
+{{template "chart" .EventChart}}
+</section>
+<section class="panel" aria-labelledby="usedc-h">
+<h2 id="usedc-h">AI suggestions used per bucket</h2>
+<p class="legend"><span class="swatch bar-used"></span>Posted unchanged or after edits, % of suggested; no bar without suggestions</p>
+{{template "chart" .UsedChart}}
 </section>
 {{end}}{{end}}
 {{define "sugg"}}<tr{{if eq .Name "Total"}} class="total"{{end}}><th scope="row">{{.Name}}</th><td class="n">{{.Suggested}}</td><td class="n">{{.Accepted}}</td><td class="n">{{.Modified}}</td><td class="n">{{.Used}}</td></tr>

@@ -695,6 +695,18 @@ fieldset.choice-list { border: 0; padding: 0; margin: 0; min-width: 0; }
 .chart { display: block; width: 100%; height: auto; }
 .chart .bar-cost { fill: var(--accent); }
 .chart .bar-runs { fill: var(--green-dot); }
+.chart .bar-used { fill: var(--accent); }
+.swatch.bar-used { background: var(--accent); }
+/* Your reviews events: solid, hatched and dotted, so colour is not the only cue */
+.chart .ev-approve, .swatch.ev-approve { fill: var(--green-dot); background: var(--green-dot); }
+.chart .ev-changes { fill: url(#ev-hatch); }
+.chart .ev-hatch-bg { fill: color-mix(in srgb, var(--red-dot) 35%, transparent); }
+.chart .ev-hatch-line { stroke: var(--red-dot); stroke-width: 3; }
+.chart .ev-comment { fill: url(#ev-dots); }
+.chart .ev-dots-bg { fill: color-mix(in srgb, var(--neutral-dot) 30%, transparent); }
+.chart .ev-dots-dot { fill: var(--neutral-dot); }
+.swatch.ev-changes { background: repeating-linear-gradient(45deg, var(--red-dot) 0 2px, color-mix(in srgb, var(--red-dot) 35%, transparent) 2px 4px); }
+.swatch.ev-comment { background: radial-gradient(circle, var(--neutral-dot) 1.2px, transparent 1.5px) 0 0 / 4px 4px, color-mix(in srgb, var(--neutral-dot) 30%, transparent); }
 .chart .hit { fill: transparent; }
 .chart .hit:hover { fill: color-mix(in srgb, var(--text) 6%, transparent); }
 .chart .grid { stroke: var(--line); stroke-dasharray: 3 3; }
