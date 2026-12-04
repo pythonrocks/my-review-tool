@@ -94,7 +94,7 @@
 {{range .Items}}<li class="point" id="pt-{{.ID}}">{{template "check" .}}<details hx-get="/pr/{{$.PR.Repo}}/{{$.PR.Number}}/points/{{.ID}}" hx-trigger="toggle once" hx-target="find .point-body" hx-swap="outerHTML">{{template "point-summary" .}}
 {{template "point-body" .}}</details></li>
 {{end}}{{with .Comments}}<li class="group-label">Your comments</li>
-{{range .}}<li class="point" id="pt-{{.ID}}"><details><summary class="point-toggle"><span class="point-no"></span><span><span class="badge plain">Comment</span></span><span class="point-title"></span><span class="point-loc" title="{{.File}}{{if .Line}}:{{.Line}}{{end}}{{with .Draft.OutdatedFrom}} (on {{short .}}){{end}}"><span>{{.File}}</span>{{if .Line}}<span>:{{.Line}}</span>{{end}}{{with .Draft.OutdatedFrom}}<span> (on {{short .}})</span>{{end}}</span><span class="point-meta">{{template "thread-mark" .}}{{template "state" .}}</span><span class="chev"></span></summary>
+{{range .}}<li class="point" id="pt-{{.ID}}"><details><summary class="point-toggle"><span class="point-no"></span><span><span class="badge plain">Comment</span></span><span class="point-title"></span><span class="point-loc" title="{{.File}}{{if .Line}}:{{.Line}}{{end}}{{with .Draft.OutdatedFrom}} (on {{short .}}){{end}}"><span>{{.File}}</span>{{if .Line}}<span>:{{.Line}}</span>{{end}}{{with .Draft.OutdatedFrom}}<span> (on {{short .}})</span>{{end}}</span>{{if .OutsideDiff}}<span class="badge plain" title="GitHub cannot post this comment inline on a line outside the pull request's diff, so it goes into the review body.">outside diff</span>{{end}}<span class="point-meta">{{template "thread-mark" .}}{{template "state" .}}</span><span class="chev"></span></summary>
 <div class="point-body">
 {{template "threads" .Threads}}{{template "editor" .}}
 {{if not .Draft.OutdatedFrom}}<div class="point-links"><a href="?view=diff#d-{{.ID}}">Open in diff →</a></div>
@@ -141,7 +141,7 @@
 </div>{{end}}
 {{define "editor"}}<div class="editor">
 {{if .Draft.Unflagged}}<p class="muted">No longer flagged by the review.</p>
-{{end}}<label class="label" for="ta-{{.ID}}">Your comment on {{.File}}{{if .Line}}:{{.Line}}{{end}}</label>
+{{end}}<label class="label" for="ta-{{.ID}}">Your comment on {{.File}}{{if .Line}}:{{.Line}}{{end}}</label>{{if .OutsideDiff}}<span class="badge plain" title="GitHub cannot post this comment inline on a line outside the pull request's diff, so it goes into the review body.">outside diff</span>{{end}}
 {{if comment .ID}}<input type="hidden" name="path" value="{{.File}}"><input type="hidden" name="line" value="{{.Line}}">
 {{end}}<textarea id="ta-{{.ID}}" name="text" rows="6"{{if .Draft.PostedURL}} readonly{{else}} hx-put="/pr/{{.Report.Repo}}/{{.Report.Number}}/drafts/{{.ID}}" hx-trigger="input changed delay:800ms" hx-target="#es-{{.ID}}" hx-swap="outerHTML"{{if comment .ID}} hx-include="closest .editor"{{end}}{{end}}>
 {{.Draft.Text}}</textarea>
@@ -168,7 +168,7 @@
 {{define "comment-added"}}{{template "line-comment" .Item}}{{template "submit-count" .Details}}{{end}}
 {{define "inline-error"}}<div class="inline"><p class="alert alert-error" role="alert"><span>{{.}}</span></p></div>
 {{end}}
-{{define "point-summary"}}<summary class="point-toggle"><span class="point-no">{{.No}}</span><span class="point-kind">{{with .Finding.Severity}}<span class="badge sev-{{lower .}}">{{.}}</span>{{range $.Finding.Tags}}<span class="badge plain tag">{{.}}</span>{{end}}{{else}}<span class="badge plain kind-point">Point</span>{{end}}</span><span class="point-title" title="{{.Title}}">{{.Title}}</span><span class="point-loc" title="{{.File}}{{if .Line}}:{{.Line}}{{end}}"><span>{{.File}}</span>{{if .Line}}<span>:{{.Line}}</span>{{end}}</span><span class="point-meta">{{template "thread-mark" .}}{{template "review-mark" .}}{{template "state" .}}</span><span class="chev"></span></summary>{{end}}
+{{define "point-summary"}}<summary class="point-toggle"><span class="point-no">{{.No}}</span><span class="point-kind">{{with .Finding.Severity}}<span class="badge sev-{{lower .}}">{{.}}</span>{{range $.Finding.Tags}}<span class="badge plain tag">{{.}}</span>{{end}}{{else}}<span class="badge plain kind-point">Point</span>{{end}}</span><span class="point-title" title="{{.Title}}">{{.Title}}</span><span class="point-loc" title="{{.File}}{{if .Line}}:{{.Line}}{{end}}"><span>{{.File}}</span>{{if .Line}}<span>:{{.Line}}</span>{{end}}</span>{{if .OutsideDiff}}<span class="badge plain" title="GitHub cannot post this comment inline on a line outside the pull request's diff, so it goes into the review body.">outside diff</span>{{end}}<span class="point-meta">{{template "thread-mark" .}}{{template "review-mark" .}}{{template "state" .}}</span><span class="chev"></span></summary>{{end}}
 {{define "thread-mark"}}{{with .OpenComments}}<span class="thread-mark" title="Open conversation on this line">{{.}}</span>{{end}}{{end}}
 {{define "threads"}}{{range .}}{{template "thread-entry" .}}{{end}}{{end}}
 {{define "thread-entry"}}{{if .T.Resolved}}<details class="resolved-thread"{{if .Focus}} open{{end}}><summary>Resolved conversation</summary>

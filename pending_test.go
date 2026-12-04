@@ -91,7 +91,7 @@ func pendingSetup(t *testing.T) (http.Handler, *reviewQueue, *job) {
 	if err := os.MkdirAll(q.pending.dir(), 0700); err != nil {
 		t.Fatal(err)
 	}
-	return fresh(q, newHandler(newConfigHolder(cfg, "myreview.json"), p, q, nil, notApproved, noFiles, noContent, noThreads, noResolve)), q, j
+	return fresh(q, newHandler(newConfigHolder(cfg, "myreview.json"), p, q, nil, notApproved, offlineFiles, noContent, noThreads, noResolve)), q, j
 }
 
 // fresh sends the current result's id as results with every write that has none, as details.js does on a

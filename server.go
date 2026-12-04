@@ -217,6 +217,8 @@ type checkItem struct {
 	// A merge group's row (g<index in Review.Groups>): the group, and its members' rows in list order.
 	Group  *mergeGroup
 	Merged []checkItem
+	// OutsideDiff: GitHub cannot post the row's comment inline at File:Line of the reviewed commit (not persisted).
+	OutsideDiff bool
 }
 
 // threadView is the "thread" block: a GitHub review thread of PR Repo#Number with your pending reply.
@@ -1424,6 +1426,24 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		}
 		return newDiffView(d, items, comments, threads, diffs.texts(ctx, pr.Repo, pr.Number, st.HeadSHA, contentPaths(d, items), content))
 	}
+	// markOutside sets OutsideDiff on rows when st is the current done result of pr and its diff loads within
+	// approvedCheckTimeout; on any error it marks nothing (the Diff tab reports diff errors).
+	markOutside := func(ctx context.Context, pr pullRequest, st jobStatus, known bool, rows ...[]checkItem) {
+		if !known || st.Status != statusDone || st.Outdated || st.HeadSHA != pr.HeadSHA {
+			return
+		}
+		ctx, cancel := context.WithTimeout(ctx, approvedCheckTimeout)
+		defer cancel()
+		d, err := diffs.get(ctx, pr.Repo, pr.Number, st.HeadSHA)
+		if err != nil {
+			return
+		}
+		for _, rs := range rows {
+			for i := range rs {
+				rs[i].OutsideDiff = rs[i].Draft.OutdatedFrom == "" && outsideDiff(d, rs[i].File, rs[i].Line)
+			}
+		}
+	}
 	// lastQuery is the canonical filter query of the latest GET /, for the details page's back link; memory only.
 	// shortcut: two dashboards open at once means the last GET / wins, fine for a single-user single-window app; carry a validated param if multi-window is ever supported.
 	var lastQueryMu sync.Mutex
@@ -1481,6 +1501,9 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			all := slices.Concat(d.Items, d.Comments)
 			withThreads(d.Items, all, tl.Threads, pr.Repo, pr.Number, pend)
 			withThreads(d.Comments, all, tl.Threads, pr.Repo, pr.Number, pend)
+		}
+		if d.View == "list" {
+			markOutside(r.Context(), pr, st, known, d.Items, d.Comments)
 		}
 		if known && st.Status == statusDone {
 			d.CheckedN, d.InReview = pendingCounts(slices.Concat(d.Items, d.Comments))
@@ -1792,6 +1815,11 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		} else if tl, err := cachedThreads(r.Context(), pullRequest{Repo: rep.Repo, Number: rep.Number}); err == nil && threadsPlaced(st, tl) {
 			rows := []checkItem{row}
 			withThreads(rows, slices.Concat(list.Items, list.Comments), tl.Threads, rep.Repo, rep.Number, pend)
+			row = rows[0]
+		}
+		if pr, ok := pathPR(r); ok {
+			rows := []checkItem{row}
+			markOutside(r.Context(), pr, st, true, rows)
 			row = rows[0]
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

@@ -31,7 +31,7 @@ func getWith(t *testing.T, cfg config, configPath string, p *poller, path string
 func serve(cfg config, configPath string, p *poller, q *reviewQueue, r *http.Request) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	os.MkdirAll(q.pending.dir(), 0700) // openStore makes it; a page load writes the pending file
-	newHandler(newConfigHolder(cfg, configPath), p, q, nil, notApproved, noFiles, noContent, noThreads, noResolve).ServeHTTP(rec, r)
+	newHandler(newConfigHolder(cfg, configPath), p, q, nil, notApproved, offlineFiles, noContent, noThreads, noResolve).ServeHTTP(rec, r)
 	return rec
 }
 

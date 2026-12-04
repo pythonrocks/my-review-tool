@@ -17,6 +17,9 @@ func noFiles(context.Context, string, int) ([]prFile, error) { panic("files call
 
 func noContent(context.Context, string, string, string) ([]byte, error) { panic("content called") }
 
+// offlineFiles fails every diff fetch: the details list renders without outside diff marks.
+func offlineFiles(context.Context, string, int) ([]prFile, error) { return nil, errors.New("offline") }
+
 // offlineContent fails every read: points outside the diff fall back to their blocks.
 func offlineContent(context.Context, string, string, string) ([]byte, error) {
 	return nil, errors.New("offline")
@@ -405,6 +408,47 @@ func TestValidRepoPath(t *testing.T) {
 	} {
 		if got := validRepoPath(p); got != want {
 			t.Errorf("validRepoPath(%q) = %v, want %v", p, got, want)
+		}
+	}
+}
+
+func TestOutsideDiff(t *testing.T) {
+	d, err := buildDiff([]prFile{
+		file("a.go", "modified", aPatch), // new 5..9 and 21..23
+		file("b.go", "removed", "@@ -1,3 +0,0 @@\n-a\n-b\n-c"),
+		file("del.go", "modified", "@@ -5,2 +4,0 @@\n-a\n-b"), // NewCount 0: no new lines
+		file("img.png", "modified", ""),                       // no hunks
+	}, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		file      string
+		line      int
+		truncated bool
+		want      bool
+	}{
+		{"z.go", 3, false, true},     // not in the PR
+		{"z.go", 0, false, true},     // not in the PR, file level
+		{"z.go", 3, true, false},     // not found in a truncated diff: unknown
+		{"a.go", 6, false, false},    // added line
+		{"a.go", 8, false, false},    // context line
+		{"a.go", 5, false, false},    // first line of a hunk
+		{"a.go", 23, false, false},   // last line of a hunk
+		{"a.go", 4, false, true},     // gap before the hunks
+		{"a.go", 15, false, true},    // gap between them
+		{"a.go", 24, false, true},    // gap after them
+		{"a.go", 0, false, false},    // file level, file in the PR
+		{"b.go", 2, false, true},     // removed file
+		{"b.go", 0, false, false},    // removed file, file level
+		{"del.go", 4, false, true},   // NewCount 0 hunk: empty range
+		{"del.go", 5, false, true},   //
+		{"img.png", 1, false, true},  // no hunks
+		{"img.png", 0, false, false}, //
+	} {
+		d.Truncated = c.truncated
+		if got := outsideDiff(d, c.file, c.line); got != c.want {
+			t.Errorf("outsideDiff(%s:%d, truncated %v) = %v, want %v", c.file, c.line, c.truncated, got, c.want)
 		}
 	}
 }

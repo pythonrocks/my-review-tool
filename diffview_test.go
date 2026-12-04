@@ -216,7 +216,8 @@ func TestDiffAlerts(t *testing.T) {
 	}
 }
 
-func TestDiffNoFilesFromListOrPolling(t *testing.T) {
+// The list view and point bodies fetch the diff once for the outside diff marks, then use the cache; polling never fetches.
+func TestDiffFilesOnceFromListNoneFromPolling(t *testing.T) {
 	h, f, _ := diffSetup(t)
 	for _, path := range []string{"/pr/a/b/3", "/pr/a/b/3?view=list", "/pr/a/b/3/points/f0", "/"} {
 		send(h, http.MethodGet, path, nil)
@@ -225,8 +226,8 @@ func TestDiffNoFilesFromListOrPolling(t *testing.T) {
 	r.Header.Set("HX-Request", "true")
 	r.Header.Set("HX-Trigger", "pr-poll")
 	do(h, r)
-	if f.files != 0 || f.reads != 0 {
-		t.Errorf("%d files and %d content calls, want none", f.files, f.reads)
+	if f.files != 1 || f.reads != 0 {
+		t.Errorf("%d files and %d content calls, want 1 and 0", f.files, f.reads)
 	}
 }
 
@@ -757,5 +758,37 @@ func TestFileTreeRender(t *testing.T) {
 `
 	if b.String() != want {
 		t.Errorf("got\n%s\nwant\n%s", b.String(), want)
+	}
+}
+
+// The list view marks items whose line is outside the PR diff, and so does the editor of a marked item;
+// a diff error or a moved PR marks nothing.
+func TestOutsideDiffBadge(t *testing.T) {
+	h, f, j := diffSetup(t)
+	j.Findings = append(j.Findings,
+		taggedFinding{Step: "code review", finding: finding{Severity: "Low", File: "a.go", Line: 15, Description: "unchanged line"}},
+		taggedFinding{Step: "code review", finding: finding{Severity: "Low", File: "a.go", Line: 6, Description: "added line"}})
+	const badge = `<span class="badge plain" title="GitHub cannot post this comment inline on a line outside the pull request's diff, so it goes into the review body.">outside diff</span>`
+	loc := func(file string, line int) string {
+		return fmt.Sprintf(`<span class="point-loc" title="%s:%d"><span>%s</span><span>:%d</span></span>`, file, line, file, line)
+	}
+	_, body := send(h, http.MethodGet, "/pr/a/b/3", nil)
+	mustContain(t, body, loc("z.go", 1)+badge, loc("a.go", 15)+badge, loc("a.go", 6)+`<span class="point-meta">`, loc("a.go", 9)+`<span class="point-meta">`)
+	_, body = send(h, http.MethodGet, "/pr/a/b/3/points/f0", nil) // f0 is z.go:1 (the first Low)
+	mustContain(t, body, `z.go:1</label>`+badge)
+
+	h, f, j = diffSetup(t)
+	f.err = errors.New("boom")
+	_, body = send(h, http.MethodGet, "/pr/a/b/3", nil)
+	mustContain(t, body, loc("z.go", 1)+`<span class="point-meta">`)
+	if strings.Contains(body, "outside diff") {
+		t.Error("badge shown with a diff error")
+	}
+
+	f.err = nil
+	j.HeadSHA = "def4567" // the PR moved
+	_, body = send(h, http.MethodGet, "/pr/a/b/3", nil)
+	if strings.Contains(body, "outside diff") || f.files != 1 {
+		t.Errorf("moved PR: badge %v, %d files calls, want none and 1", strings.Contains(body, "outside diff"), f.files)
 	}
 }
