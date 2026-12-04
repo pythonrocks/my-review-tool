@@ -106,7 +106,7 @@ func submitSetup(t *testing.T, login string) (http.Handler, *reviewQueue, *job, 
 		p.poll(context.Background())
 	}
 	fs := &fakeSubmit{}
-	return fresh(q, newHandler(newConfigHolder(cfg, "myreview.json"), p, q, fs.submit, notApproved, noFiles, noContent, noThreads, noResolve)), q, j, fs
+	return fresh(q, newHandler(newConfigHolder(cfg, "myreview.json"), p, q, fs.submit, notApproved, offlineFiles, noContent, noThreads, noResolve)), q, j, fs
 }
 
 // reviewForm is the form the dialog would submit for a/b#3 now, with key/value overrides.
@@ -531,7 +531,7 @@ func TestReviewApproveMarksDashboard(t *testing.T) {
 			p = newPoller(cfg.Repositories, f.fetch, func(context.Context) (string, error) { return "me", nil })
 			p.poll(context.Background())
 			fs := &fakeSubmit{fn: c.fn}
-			h := fresh(q, newHandler(newConfigHolder(cfg, "myreview.json"), p, q, fs.submit, notApproved, noFiles, noContent, noThreads, noResolve))
+			h := fresh(q, newHandler(newConfigHolder(cfg, "myreview.json"), p, q, fs.submit, notApproved, offlineFiles, noContent, noThreads, noResolve))
 			j.HeadSHA, j.Status = "rev1", c.status
 			code, body, _ := postReview(h, reviewForm(q, c.event, "confirm", "1", "body", "needs work"))
 			if (code == http.StatusOK) != (c.fn == nil) || fs.count() != 1 {
@@ -588,7 +588,7 @@ func TestReviewRecorded(t *testing.T) {
 		return threadList{Threads: []reviewThread{{ID: "T1", CanReply: true}}}, nil
 	}
 	fs := &fakeSubmit{}
-	h := fresh(q, newHandler(newConfigHolder(cfg, "myreview.json"), p, q, fs.submit, notApproved, noFiles, noContent, threads, noResolve))
+	h := fresh(q, newHandler(newConfigHolder(cfg, "myreview.json"), p, q, fs.submit, notApproved, offlineFiles, noContent, threads, noResolve))
 	got := captureReviews(q)
 	opened := time.Now().UTC().Add(-time.Hour)
 	if _, err := q.pending.update("a/b#3", func(pp *pendingPR) error {

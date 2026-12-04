@@ -447,6 +447,19 @@ func gaps(f diffFile) [][2]int {
 	return out
 }
 
+// outsideDiff reports whether GitHub cannot place a RIGHT-side comment on file:line of d.
+// A file not in a truncated diff is unknown, so not outside.
+func outsideDiff(d prDiff, file string, line int) bool {
+	i := slices.IndexFunc(d.Files, func(f diffFile) bool { return f.Filename == file })
+	if i < 0 {
+		return !d.Truncated
+	}
+	if line == 0 {
+		return false
+	}
+	return !slices.ContainsFunc(d.Files[i].Hunks, func(h hunk) bool { return h.newFirst() <= line && line <= h.newEnd() })
+}
+
 // gapOf returns the gap holding new-side line n of f, a file with hunks that is not added or removed.
 func gapOf(f diffFile, n int) ([2]int, bool) {
 	if f.Status == "added" || f.Status == "removed" || n < 1 {

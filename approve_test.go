@@ -48,7 +48,7 @@ func approveSetup(t *testing.T, head string, st func(*job), approved func(contex
 		}
 	}
 	fs := &fakeSubmit{}
-	return fresh(q, newHandler(newConfigHolder(config{Repositories: []string{"o/r"}}, "myreview.json"), p, q, fs.submit, approved, noFiles, noContent, noThreads, noResolve)), q, fs
+	return fresh(q, newHandler(newConfigHolder(config{Repositories: []string{"o/r"}}, "myreview.json"), p, q, fs.submit, approved, offlineFiles, noContent, noThreads, noResolve)), q, fs
 }
 
 func lowRisk(j *job) {

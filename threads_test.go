@@ -70,7 +70,7 @@ func threadsSetup(t *testing.T) (http.Handler, *reviewQueue, *fakeThreads, *fake
 	ft := &fakeThreads{lists: map[string]threadList{"a/b#3": abThreads("abc123"),
 		"a/b#4": {Threads: []reviewThread{{ID: "OTHER", CanReply: true, CanResolve: true}}}}}
 	fs := &fakeSubmit{}
-	return fresh(q, newHandler(newConfigHolder(cfg, "myreview.json"), p, q, fs.submit, notApproved, noFiles, noContent, ft.threads, ft.resolve)), q, ft, fs
+	return fresh(q, newHandler(newConfigHolder(cfg, "myreview.json"), p, q, fs.submit, notApproved, offlineFiles, noContent, ft.threads, ft.resolve)), q, ft, fs
 }
 
 func TestRowThreads(t *testing.T) {
