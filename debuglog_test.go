@@ -119,7 +119,7 @@ func TestDebugPage(t *testing.T) {
 	tee := &debugTee{w: &bytes.Buffer{}}
 	tee.Write([]byte("older <b>line</b>\nnewer with ghp_" + strings.Repeat("x", 30) + "\n"))
 	if body := get(t, config{Concurrency: 2, ShowDebug: true}, "myreview.json", "/").Body.String(); !strings.Contains(body,
-		`<a class="settings-link" href="/debug">Debug</a><a class="settings-link" href="/settings">Settings</a>`) {
+		`<a class="settings-link" href="/debug">Debug</a><a class="settings-link" href="/stats">Statistics</a><a class="settings-link" href="/settings">Settings</a>`) {
 		t.Error("dashboard has no Debug link while on")
 	}
 	rec := debugReq(t, true, localReq(http.MethodGet, "/debug", ""))

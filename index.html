@@ -16,7 +16,7 @@
 <header class="app-header">
 <h1>myReview</h1>
 {{with .Poll.Login}}<p class="signed-in">Signed in to GitHub as <strong>{{.}}</strong></p>
-{{end}}{{if .ShowDebug}}<a class="settings-link" href="/debug">Debug</a>{{end}}<a class="settings-link" href="/settings">Settings</a>
+{{end}}{{if .ShowDebug}}<a class="settings-link" href="/debug">Debug</a>{{end}}<a class="settings-link" href="/stats">Statistics</a><a class="settings-link" href="/settings">Settings</a>
 </header>
 <div id="poll-status">{{template "status" .}}</div>
 <main id="pr-list">

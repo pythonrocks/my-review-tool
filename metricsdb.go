@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -133,6 +134,7 @@ type chatRecord struct {
 // metricsDB is the permanent run history in <data dir>/metrics.db. A nil *metricsDB is disabled.
 type metricsDB struct {
 	db   *sql.DB
+	ro   *sql.DB       // read-only pool for the Statistics page; in WAL mode readers and the writer never block each other
 	ch   chan any      // runRecord, reviewRecord or chatRecord
 	done chan struct{} // closed when the writer has drained ch
 
@@ -160,7 +162,13 @@ func openMetricsDB(dataDir string) (*metricsDB, error) {
 		db.Close()
 		return nil, fmt.Errorf("metrics.db: %w", err)
 	}
-	m := &metricsDB{db: db, ch: make(chan any, 64), done: make(chan struct{})}
+	// url.URL escapes the spaces in "Application Support".
+	ro, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(5000)"}).String())
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	m := &metricsDB{db: db, ro: ro, ch: make(chan any, 64), done: make(chan struct{})}
 	go m.write()
 	return m, nil
 }
@@ -268,6 +276,7 @@ func (m *metricsDB) close(wait time.Duration) {
 		fmt.Fprintln(os.Stderr, "metrics.db: writer did not drain in time")
 	}
 	m.db.Close()
+	m.ro.Close()
 }
 
 // insert writes r's run, steps and per-model rows in one transaction. It stores no agent text:
