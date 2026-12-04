@@ -695,3 +695,123 @@ func TestReviewRecordedDisabled(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitOutside(t *testing.T) {
+	d, err := buildDiff([]prFile{file("a.go", "modified", aPatch)}, sha) // new lines 5..9 and 21..23
+	if err != nil {
+		t.Fatal(err)
+	}
+	in1 := reviewComment{Path: "a.go", Line: 5, Side: "RIGHT", Body: "in5"}
+	in2 := reviewComment{Path: "a.go", Line: 22, Side: "RIGHT", Body: "in22"}
+	gap := reviewComment{Path: "a.go", Line: 15, Side: "RIGHT", Body: "gap"}
+	other := reviewComment{Path: "z.go", Line: 3, Side: "RIGHT", Body: "z"}
+	for _, tt := range []struct {
+		name     string
+		rv, want reviewPayload
+	}{
+		{"mixed, order kept", reviewPayload{Comments: []reviewComment{other, in1, gap, in2}},
+			reviewPayload{Body: "`z.go:3`\n\nz\n\n`a.go:15`\n\ngap", Comments: []reviewComment{in1, in2}}},
+		{"after an existing body", reviewPayload{Body: "sum", Comments: []reviewComment{in1, other}},
+			reviewPayload{Body: "sum\n\n`z.go:3`\n\nz", Comments: []reviewComment{in1}}},
+		{"all inside", reviewPayload{Body: "sum", Comments: []reviewComment{in1, in2}},
+			reviewPayload{Body: "sum", Comments: []reviewComment{in1, in2}}},
+		{"all outside", reviewPayload{Comments: []reviewComment{gap, other}},
+			reviewPayload{Body: "`a.go:15`\n\ngap\n\n`z.go:3`\n\nz"}},
+	} {
+		if got := tt.rv.splitOutside(d); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: got %+v, want %+v", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestSubmitWithSplitOutside(t *testing.T) {
+	var inputs []string
+	submit := submitWith(func(_ context.Context, input []byte, _ ...string) ([]byte, error) {
+		inputs = append(inputs, string(input))
+		return []byte("u\n"), nil
+	})
+	d, err := buildDiff([]prFile{file("a.go", "modified", aPatch)}, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inside := []pendingDraft{{File: "a.go", Line: 5, Text: "c1"}, {File: "a.go", Line: 7, Text: "c2"}, {File: "a.go", Line: 21, Text: "c3"}}
+	// 3 inside and 1 on a file not in the PR: one call, the 4th in the body
+	if _, err := submit(context.Background(), "o/r", 1, newReview("sha1", "COMMENT", "", append(inside, pendingDraft{File: "z.go", Line: 356, Text: "z"})).splitOutside(d)); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"commit_id":"sha1","event":"COMMENT","body":"` + "`z.go:356`" + `\n\nz","comments":[{"path":"a.go","line":5,"side":"RIGHT","body":"c1"},` +
+		`{"path":"a.go","line":7,"side":"RIGHT","body":"c2"},{"path":"a.go","line":21,"side":"RIGHT","body":"c3"}]}`
+	if len(inputs) != 1 || inputs[0] != want {
+		t.Fatalf("mixed: inputs %q\nwant %s", inputs, want)
+	}
+	// all inside: one call with today's payload
+	inputs = nil
+	rv := newReview("sha1", "COMMENT", "sum", inside)
+	if _, err := submit(context.Background(), "o/r", 1, rv.splitOutside(d)); err != nil {
+		t.Fatal(err)
+	}
+	if len(inputs) != 1 || !reflect.DeepEqual(rv.splitOutside(d), rv) {
+		t.Fatalf("all inside: inputs %q", inputs)
+	}
+}
+
+func TestReviewSubmitSplitOutside(t *testing.T) {
+	files := func(context.Context, string, int) ([]prFile, error) {
+		ren := file("dir/a b#?%.go", "renamed", "@@ -7 +7 @@\n-x\n+y")
+		ren.ContentsURL = "https://api.github.com/repos/o/r/contents/dir/a%20b%23%3F%25.go?ref=" + sha
+		return []prFile{ren, file("a.go", "modified", aPatch), file("b.go", "modified", "@@ -1,3 +1,3 @@\n a\n-b\n+b\n c")}, nil
+	}
+	for _, online := range []bool{true, false} {
+		cfg, p, q, _ := doneSetup(t)
+		if err := os.MkdirAll(q.pending.dir(), 0700); err != nil {
+			t.Fatal(err)
+		}
+		fs := &fakeSubmit{}
+		fl := offlineFiles
+		if online {
+			fl = files
+		}
+		h := fresh(q, newHandler(newConfigHolder(cfg, "myreview.json"), p, q, fs.submit, notApproved, fl, noContent, noThreads, noResolve))
+		include(t, h, "f0", "f2", "f4", "f5") // z.go:1 (not in the PR), b.go:20 (outside every hunk), dir/a b#?%.go:7, a.go:9
+		if code, body, _ := postReview(h, reviewForm(q, "COMMENT")); code != http.StatusOK || fs.count() != 1 {
+			t.Fatalf("online %v: submit = %d %q, %d calls", online, code, body, fs.count())
+		}
+		rv := fs.calls[0]
+		var paths []string
+		for _, c := range rv.Comments {
+			paths = append(paths, c.Path)
+		}
+		slices.Sort(paths)
+		split := strings.Contains(rv.Body, "`z.go:1`") && strings.Contains(rv.Body, "`b.go:20`") && reflect.DeepEqual(paths, []string{"a.go", "dir/a b#?%.go"})
+		if split != online || !online && len(rv.Comments) != 4 {
+			t.Errorf("online %v: submitted %+v", online, rv)
+		}
+	}
+}
+
+// A diff fetch that hangs past reviewTimeout sends the review unsplit with the submit's own full deadline.
+func TestReviewSubmitSlowDiff(t *testing.T) {
+	defer func(d time.Duration) { reviewTimeout = d }(reviewTimeout)
+	reviewTimeout = 50 * time.Millisecond
+	release := make(chan struct{})
+	defer close(release)
+	files := func(context.Context, string, int) ([]prFile, error) { <-release; return nil, errors.New("released") }
+	cfg, p, q, _ := doneSetup(t)
+	if err := os.MkdirAll(q.pending.dir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	fs := &fakeSubmit{fn: func(ctx context.Context) (string, error) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		return reviewURL, nil
+	}}
+	h := fresh(q, newHandler(newConfigHolder(cfg, "myreview.json"), p, q, fs.submit, notApproved, files, noContent, noThreads, noResolve))
+	include(t, h, "f0", "f2", "f4", "f5")
+	if code, body, _ := postReview(h, reviewForm(q, "COMMENT")); code != http.StatusOK || fs.count() != 1 {
+		t.Fatalf("submit = %d %q, %d calls", code, body, fs.count())
+	}
+	if rv := fs.calls[0]; len(rv.Comments) != 4 {
+		t.Errorf("submitted %+v, want all 4 comments inline", rv)
+	}
+}

@@ -290,12 +290,31 @@ func newReview(commit, event, body string, drafts []pendingDraft) reviewPayload 
 	return rv
 }
 
+// inBodyText is c as it goes into a review body, headed by file:line.
+func inBodyText(c reviewComment) string {
+	return fmt.Sprintf("`%s:%d`\n\n%s", c.Path, c.Line, c.Body)
+}
+
 // inBody is rv with every inline comment moved into the body, headed by file:line.
 func (rv reviewPayload) inBody() reviewPayload {
 	for _, c := range rv.Comments {
-		rv.Body = joinBody(rv.Body, fmt.Sprintf("`%s:%d`\n\n%s", c.Path, c.Line, c.Body))
+		rv.Body = joinBody(rv.Body, inBodyText(c))
 	}
 	rv.Comments = nil
+	return rv
+}
+
+// splitOutside is rv with the inline comments GitHub cannot place on d (see outsideDiff) moved into the body, in order.
+func (rv reviewPayload) splitOutside(d prDiff) reviewPayload {
+	var inline []reviewComment
+	for _, c := range rv.Comments {
+		if outsideDiff(d, c.Path, c.Line) {
+			rv.Body = joinBody(rv.Body, inBodyText(c))
+		} else {
+			inline = append(inline, c)
+		}
+	}
+	rv.Comments = inline
 	return rv
 }
 
@@ -309,9 +328,9 @@ const (
 	submitQuery   = `mutation($review:ID!,$event:PullRequestReviewEvent!,$body:String){submitPullRequestReview(input:{pullRequestReviewId:$review,event:$event,body:$body}){pullRequestReview{url}}}`
 )
 
-// submitWith returns a submit func that runs gh through run. GitHub refuses a whole review with HTTP 422
-// when one comment cannot be placed (a line outside the diff); a 422 posts nothing, so it retries once
-// with every comment in the body.
+// submitWith returns a submit func that runs gh through run. Comments outside the diff are moved into the
+// body before (splitOutside); as a fallback, since GitHub refuses a whole review with HTTP 422 when one
+// comment cannot be placed and a 422 posts nothing, it retries once with every comment in the body.
 // REST cannot reply to a thread, so a review with Replies is created PENDING (no event, no body), gets
 // its replies through GraphQL and is then submitted; if that fails, the pending review is deleted.
 func submitWith(run func(ctx context.Context, input []byte, args ...string) ([]byte, error)) func(context.Context, string, int, reviewPayload) (string, error) {
