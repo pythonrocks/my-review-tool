@@ -929,3 +929,89 @@ func TestReviewRecordedOutcomes(t *testing.T) {
 		t.Fatalf("timed out: %+v", *got)
 	}
 }
+
+// TestQuickApprove: the compact form's Approve goes through after checks and marks, and shows a fresh dialog
+// when what would be posted changed since the page loaded.
+func TestQuickApprove(t *testing.T) {
+	// posted is the compact form's posted hash for the in-review drafts as stored now
+	posted := func(q *reviewQueue) string {
+		pend := q.pending.get("a/b#3")
+		var drafts []pendingDraft
+		for _, d := range pend.Drafts {
+			if d.InReview && d.PostedURL == "" {
+				drafts = append(drafts, d)
+			}
+		}
+		return postedHash(drafts, pend)
+	}
+	check := func(t *testing.T, h http.Handler, _ *reviewQueue) {
+		if code, body := send(h, http.MethodPost, "/pr/a/b/3/points/f1/checked", url.Values{"checked": {"1"}}); code != http.StatusOK {
+			t.Fatalf("check = %d %q", code, body)
+		}
+	}
+	mark := func(t *testing.T, _ http.Handler, q *reviewQueue) {
+		if _, err := q.pending.update("a/b#3", func(p *pendingPR) error {
+			p.Useful = append(p.Useful, pendingUseful{pendingCheck{ID: "f4"}, "useful"})
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit := func(t *testing.T, _ http.Handler, q *reviewQueue) {
+		if _, err := q.pending.update("a/b#3", func(p *pendingPR) error {
+			for i := range p.Drafts {
+				if p.Drafts[i].ID == "f4" {
+					p.Drafts[i].Text, p.Drafts[i].Edited = "changed", true
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name    string
+		before  []string // drafts included before the page loads
+		change  func(t *testing.T, h http.Handler, q *reviewQueue)
+		approve bool // approved directly, else the fresh dialog
+	}{
+		{"current rev", nil, func(*testing.T, http.Handler, *reviewQueue) {}, true},
+		{"checked a point", nil, check, true},
+		{"checked a point, a draft included", []string{"f4"}, check, true},
+		{"marked useful", nil, mark, true},
+		{"included a draft", nil, func(t *testing.T, h http.Handler, _ *reviewQueue) { include(t, h, "f4") }, false},
+		{"edited an included draft", []string{"f4"}, edit, false},
+	} {
+		h, q, _, fs := submitSetup(t, "")
+		include(t, h, c.before...)
+		form := reviewForm(q, "APPROVE", "quick", "1", "posted", posted(q))
+		c.change(t, h, q)
+		rev := strconv.Itoa(q.pending.get("a/b#3").Rev)
+		if (rev == form.Get("rev")) != (c.name == "current rev") {
+			t.Fatalf("%s: rev %s, form rev %s", c.name, rev, form.Get("rev"))
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, localReq(http.MethodPost, "/pr/a/b/3/review", form.Encode()))
+		if c.approve {
+			if rec.Code != http.StatusOK || rec.Header().Get("HX-Redirect") == "" || fs.count() != 1 || fs.calls[0].Event != "APPROVE" {
+				t.Errorf("%s: %d %q, calls %+v, want approved", c.name, rec.Code, rec.Body.String(), fs.calls)
+			}
+			continue
+		}
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || fs.count() != 0 || rec.Header().Get("HX-Redirect") != "" || strings.Contains(body, "alert-error") {
+			t.Errorf("%s: %d, %d calls, body %q, want the fresh dialog", c.name, rec.Code, fs.count(), body)
+		}
+		mustContain(t, body, `name="event" value="APPROVE" hx-get="/pr/a/b/3/review/summary" checked`, `name="rev" value="`+rev+`"`)
+		if code, msg, redirect := postReview(h, reviewForm(q, "APPROVE")); code != http.StatusOK || redirect == "" || fs.count() != 1 {
+			t.Errorf("%s: dialog submit = %d %q, %d calls", c.name, code, msg, fs.count())
+		}
+	}
+	// a wrong expect is still refused
+	h, q, _, fs := submitSetup(t, "")
+	form := reviewForm(q, "APPROVE", "quick", "1", "posted", posted(q), "expect", "x")
+	include(t, h, "f4")
+	if code, msg, _ := postReview(h, form); code != http.StatusConflict || fs.count() != 0 {
+		t.Errorf("wrong expect = %d %q, %d calls", code, msg, fs.count())
+	}
+}

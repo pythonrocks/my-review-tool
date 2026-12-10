@@ -81,7 +81,7 @@ func TestCompactApprove(t *testing.T) {
 	pg := page(t, h)
 	mustContain(t, pg, "<div class=\"decision-bar compact\">",
 		`<button type="button" class="link-btn" hx-get="/pr/o/r/1/review/summary?event=COMMENT" hx-target="#dialog-slot">Comment or request changes…</button>`,
-		`<form hx-post="/pr/o/r/1/review" hx-target="#dialog-slot" hx-disabled-elt="find button" hx-indicator="find button"><input type="hidden" name="event" value="APPROVE"><input type="hidden" name="rev" value="1"><input type="hidden" name="head" value="h1"><input type="hidden" name="expect" value="`+approveHash(nil)+`"><button>Approve</button></form>`)
+		`<form hx-post="/pr/o/r/1/review" hx-target="#dialog-slot" hx-disabled-elt="find button" hx-indicator="find button"><input type="hidden" name="event" value="APPROVE"><input type="hidden" name="rev" value="1"><input type="hidden" name="head" value="h1"><input type="hidden" name="expect" value="`+approveHash(nil)+`"><input type="hidden" name="quick" value="1"><input type="hidden" name="posted" value="`+postedHash(nil, q.pending.get("o/r#1"))+`"><button>Approve</button></form>`)
 	for _, no := range []string{"Approve anyway", "You approved", `class="seg"`, "Submit review ("} {
 		if strings.Contains(pg, no) {
 			t.Errorf("compact page has %q", no)

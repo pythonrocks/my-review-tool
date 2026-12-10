@@ -652,6 +652,7 @@ type detailsData struct {
 	CheckedN      int    // Items with a checked mark
 	InReview      int    // Items whose draft is in the pending review
 	Rev           int    // the pending review's rev, for the compact Approve form
+	PostedHash    string // postedHash at load, for the compact Approve form
 	OwnPR         bool   // the poll login is the author: no Approve or Request changes
 	Submitted     string // the success line after a submitted review
 	Back          string // the back link: the dashboard with its last-used filters
@@ -738,6 +739,18 @@ func submitLabel(event string, n int) string {
 // approveHash is the hex SHA-256 of approval reasons joined with newlines; it ties a form to what it showed.
 func approveHash(lines []string) string {
 	h := sha256.Sum256([]byte(strings.Join(lines, "\n")))
+	return hex.EncodeToString(h[:])
+}
+
+// postedHash is the hex SHA-256 of what a submit would post: the in-review drafts, the replies and the general reply.
+// Checks and usefulness marks are not part of it.
+func postedHash(drafts []pendingDraft, pend pendingPR) string {
+	b, _ := json.Marshal(struct {
+		Drafts       []pendingDraft
+		Replies      []pendingReply
+		GeneralReply string
+	}{drafts, pend.Replies, pend.GeneralReply})
+	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }
 
@@ -1484,11 +1497,11 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 	var lastQueryMu sync.Mutex
 	var lastQuery string
 	renderDetails := func(w http.ResponseWriter, r *http.Request, pr pullRequest) {
-		st, known, pend, items, comments, _ := reviewState(pr)
+		st, known, pend, items, comments, drafts := reviewState(pr)
 		reasons := approveReasons(pr, st, known)
 		confirm := confirmReasons(pr, st, known)
 		login := p.snapshot().Login
-		d := detailsData{PR: pr, Login: login, Review: st, QuietPeriod: q.quietPeriod, AutoReview: ch.get().AutoReview, View: "list", Items: items, Comments: comments, Resolved: resolvedRows(st, pend), Rev: pend.Rev, OwnPR: ownPR(pr),
+		d := detailsData{PR: pr, Login: login, Review: st, QuietPeriod: q.quietPeriod, AutoReview: ch.get().AutoReview, View: "list", Items: items, Comments: comments, Resolved: resolvedRows(st, pend), Rev: pend.Rev, PostedHash: postedHash(drafts, pend), OwnPR: ownPR(pr),
 			Back: "/", Submitted: submittedLine(r.URL.Query()), ConfirmLines: confirm, ApproveExpect: approveHash(confirm), Results: resultID(st)}
 		lastQueryMu.Lock()
 		if lastQuery != "" {
@@ -2011,6 +2024,11 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			writeDialog(w, code, d)
 		}
 		staleRev := "your drafts changed since the dialog opened; open it again"
+		quick := event == "APPROVE" && r.PostFormValue("quick") == "1"
+		// checks and marks bump rev but change nothing that is posted, so they do not stop a one-click Approve
+		if quick && r.PostFormValue("posted") == postedHash(drafts, pend) {
+			rev = strconv.Itoa(pend.Rev)
+		}
 		verb := map[string]string{"APPROVE": "approve", "REQUEST_CHANGES": "request changes", "COMMENT": "comment"}
 		switch {
 		case stale(r, pr):
@@ -2027,6 +2045,10 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			return
 		case r.PostFormValue("head") != pr.HeadSHA:
 			fail(http.StatusConflict, fmt.Sprintf("the pull request has new commits since you loaded the page (now at %s). Check the page and submit again.", shortSHA(pr.HeadSHA)))
+			return
+		case quick && rev != strconv.Itoa(pend.Rev) && approveHash(confirm) == r.PostFormValue("expect"):
+			// what would be posted changed since the page loaded: show it in a fresh dialog, post nothing
+			writeDialog(w, http.StatusOK, dialog(r.Context(), pr, event, body, nil))
 			return
 		case rev != strconv.Itoa(pend.Rev):
 			fail(http.StatusConflict, staleRev)
