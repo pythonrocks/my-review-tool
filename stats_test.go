@@ -455,13 +455,16 @@ func TestReviewStatsUnavailable(t *testing.T) {
 func TestReviewStatsCharts(t *testing.T) {
 	m := openStatsDB(t)
 	cr := func(s, a, mod int) stepCount { return stepCount{"code review", s, a, mod} }
-	busy, quiet := statsNow.Add(-10*time.Minute), statsNow.Add(-30*time.Minute) // 16:20 and 16:00 local
-	seedReview(t, m, busy, 1, "APPROVE", 10, "High", false, cr(4, 2, 1))
-	seedReview(t, m, busy, 2, "REQUEST_CHANGES", 10, "High", false, cr(2, 1, 0))
-	seedReview(t, m, busy, 3, "COMMENT", 10, "High", false)
-	seedReview(t, m, quiet, 4, "COMMENT", 10, "High", false)
-	seedReview(t, m, busy, 5, "APPROVE", 10, "High", true, cr(9, 9, 9))                         // uncertain: not in any bucket
-	seedReview(t, m, statsNow.Add(-50*time.Hour), 6, "APPROVE", 10, "High", false, cr(1, 2, 0)) // Used over 100%
+	seed := func(m *metricsDB, now time.Time) {
+		busy, quiet := now.Add(-10*time.Minute), now.Add(-30*time.Minute) // 16:20 and 16:00 local for statsNow
+		seedReview(t, m, busy, 1, "APPROVE", 10, "High", false, cr(4, 2, 1))
+		seedReview(t, m, busy, 2, "REQUEST_CHANGES", 10, "High", false, cr(2, 1, 0))
+		seedReview(t, m, busy, 3, "COMMENT", 10, "High", false)
+		seedReview(t, m, quiet, 4, "COMMENT", 10, "High", false)
+		seedReview(t, m, busy, 5, "APPROVE", 10, "High", true, cr(9, 9, 9))                    // uncertain: not in any bucket
+		seedReview(t, m, now.Add(-50*time.Hour), 6, "APPROVE", 10, "High", false, cr(1, 2, 0)) // Used over 100%
+	}
+	seed(m, statsNow)
 
 	for _, r := range statsRanges {
 		d, err := m.reviewStats(context.Background(), statsNow, statsZone, r)
@@ -513,6 +516,8 @@ func TestReviewStatsCharts(t *testing.T) {
 		}
 	}
 
+	m = openStatsDB(t) // the page uses the real clock
+	seed(m, time.Now())
 	code, body := statsPage(t, m, "/stats/reviews?range=7d")
 	for _, want := range []string{`<pattern id="ev-hatch"`, `<pattern id="ev-dots"`, `<span class="swatch ev-approve"></span>Approve`,
 		`<span class="swatch ev-changes"></span>Request changes`, `<span class="swatch ev-comment"></span>Comment`,
