@@ -222,6 +222,7 @@ type checkItem struct {
 	Merged []checkItem
 	// OutsideDiff: GitHub cannot post the row's comment inline at File:Line of the reviewed commit (not persisted).
 	OutsideDiff bool
+	OOB         bool // the checkbox renders as an out-of-band swap (the first open's auto-check)
 }
 
 // threadView is the "thread" block: a GitHub review thread of PR Repo#Number with your pending reply.
@@ -1868,6 +1869,30 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			return
 		}
 		pend := q.pending.get(key)
+		// the first open of a row checks it; a later open, or a tick or untick by hand, uses this up
+		autoChecked := false
+		if pend.seenAt(it) < 0 {
+			p, err := q.pending.update(key, func(p *pendingPR) error {
+				if p.seenAt(it) >= 0 {
+					return errUnchanged // a concurrent open got there first
+				}
+				c := pendingCheck{ID: it.ID, File: it.File, Line: it.Line, Text: it.Text}
+				p.Seen = append(p.Seen, c)
+				if p.checkedAt(it) < 0 {
+					p.Checked = append(p.Checked, c)
+				}
+				return nil
+			})
+			switch {
+			case err == nil:
+				pend, autoChecked = p, true
+			case errors.Is(err, errUnchanged):
+				pend = q.pending.get(key)
+			default: // opening never fails because of the auto-check
+				fmt.Fprintln(os.Stderr, err)
+				pend = q.pending.get(key)
+			}
+		}
 		row, list := pendingRow(rep, st, it, pend)
 		row.Excerpt = true
 		if r.URL.Query().Get("view") == "diff" {
@@ -1884,6 +1909,11 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		detailsTmpl.ExecuteTemplate(w, "point-body", row)
+		if autoChecked {
+			row.OOB = true
+			detailsTmpl.ExecuteTemplate(w, "check", row)
+			detailsTmpl.ExecuteTemplate(w, "progress", list)
+		}
 	})
 	// GET …/points/{id}/excerpt is a few lines of the point's file at the reviewed commit; the file comes from
 	// content, not the diff, so it works for points outside the diff and for outdated results.
@@ -1915,8 +1945,12 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			if i := p.checkedAt(it); i >= 0 {
 				p.Checked = slices.Delete(p.Checked, i, i+1)
 			}
+			c := pendingCheck{ID: it.ID, File: it.File, Line: it.Line, Text: it.Text}
 			if v == "1" {
-				p.Checked = append(p.Checked, pendingCheck{ID: it.ID, File: it.File, Line: it.Line, Text: it.Text})
+				p.Checked = append(p.Checked, c)
+			}
+			if p.seenAt(it) < 0 { // a tick or untick by hand turns the auto-check off
+				p.Seen = append(p.Seen, c)
 			}
 			return nil
 		})

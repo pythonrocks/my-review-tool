@@ -60,6 +60,7 @@ type pendingPR struct {
 	Rev     int             `json:"rev"`
 	Checked []pendingCheck  `json:"checked"`
 	Useful  []pendingUseful `json:"useful,omitempty"` // usefulness marks, matched like Checked
+	Seen    []pendingCheck  `json:"seen,omitempty"`   // rows whose auto-check on open is used up; matched like Checked
 	Drafts  []pendingDraft  `json:"drafts"`
 	Replies []pendingReply  `json:"replies"` // replies to GitHub threads; reconcile leaves them alone
 	// GeneralReply is your reply to the PR's conversation, sent as part of the submitted review's body; "" for none.
@@ -99,6 +100,13 @@ func draftState(d pendingDraft) string {
 // checkedAt is the index of the mark on it, or -1. A mark applies only while id, file, line and text all match.
 func (p pendingPR) checkedAt(it checkItem) int {
 	return slices.IndexFunc(p.Checked, func(c pendingCheck) bool {
+		return c.ID == it.ID && c.File == it.File && c.Line == it.Line && c.Text == it.Text
+	})
+}
+
+// seenAt is the index of the row's seen mark, or -1; it matches like checkedAt.
+func (p pendingPR) seenAt(it checkItem) int {
+	return slices.IndexFunc(p.Seen, func(c pendingCheck) bool {
 		return c.ID == it.ID && c.File == it.File && c.Line == it.Line && c.Text == it.Text
 	})
 }
@@ -197,6 +205,7 @@ func reconcile(p pendingPR, st jobStatus, rows []checkItem, moved func(d pending
 	}
 	p.Checked = carryMarks(p.Checked, rows, func(c *pendingCheck) *pendingCheck { return c })
 	p.Useful = carryMarks(p.Useful, rows, func(u *pendingUseful) *pendingCheck { return &u.pendingCheck })
+	p.Seen = carryMarks(p.Seen, rows, func(c *pendingCheck) *pendingCheck { return c })
 	p.Drafts, p.Result, p.Rows = drafts, id, len(rows)
 	return p
 }
@@ -364,7 +373,8 @@ func (s *pendingStore) update(key string, fn func(*pendingPR) error) (pendingPR,
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := s.load(key)
-	p.Checked, p.Useful, p.Drafts, p.Replies = slices.Clone(p.Checked), slices.Clone(p.Useful), slices.Clone(p.Drafts), slices.Clone(p.Replies)
+	p.Checked, p.Useful, p.Seen = slices.Clone(p.Checked), slices.Clone(p.Useful), slices.Clone(p.Seen)
+	p.Drafts, p.Replies = slices.Clone(p.Drafts), slices.Clone(p.Replies)
 	if err := fn(&p); err != nil {
 		return pendingPR{}, err
 	}
