@@ -17,3 +17,14 @@ document.addEventListener("htmx:confirm", function (e) {
   var poll = document.getElementById("pr-poll");
   if (e.detail.verb === "post" && e.detail.path === "/rerun" && poll && poll.classList.contains("htmx-request")) htmx.trigger(document.getElementById("pr-list"), "htmx:abort");
 });
+// The ?notice= toast (an unknown PR's details link): Dismiss or 8 s remove it; the URL drops notice and pr so a reload or Back does not show it again.
+(function () {
+  var toast = document.getElementById("toast");
+  if (!toast) return;
+  toast.querySelector(".toast-close").addEventListener("click", function () { toast.remove(); });
+  setTimeout(function () { toast.remove(); }, 8000);
+  var u = new URL(location.href);
+  u.searchParams.delete("notice");
+  u.searchParams.delete("pr");
+  history.replaceState(history.state, "", u.pathname + u.search + u.hash);
+})();

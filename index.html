@@ -18,7 +18,8 @@
 {{with .Poll.Login}}<p class="signed-in">Signed in to GitHub as <strong>{{.}}</strong></p>
 {{end}}{{if .ShowDebug}}<a class="settings-link" href="/debug">Debug</a>{{end}}<a class="settings-link" href="/stats">Statistics</a><a class="settings-link" href="/settings">Settings</a>
 </header>
-<div id="poll-status">{{template "status" .}}</div>
+{{with .Notice}}<div id="toast" class="toast alert alert-error" role="alert"><span>{{.}}</span><button type="button" class="btn-quiet toast-close" aria-label="Dismiss">×</button></div>
+{{end}}<div id="poll-status">{{template "status" .}}</div>
 <main id="pr-list">
 <div class="toolbar">
 <form class="filters" method="get" action="/" hx-get="/" hx-trigger="change, submit" hx-target="#pr-rows" hx-sync="#pr-list:replace">

@@ -259,6 +259,9 @@ td.empty { padding: var(--s12) var(--s6); color: var(--muted); white-space: norm
 .alert-warning { --a-bg: var(--amber-bg); --a-fg: var(--amber-fg); --a-dot: var(--amber-dot); --a-line: var(--amber-line); --a-icon: "!"; }
 .alert-success { --a-bg: var(--green-bg); --a-fg: var(--green-fg); --a-dot: var(--green-dot); --a-line: var(--green-line); --a-icon: "\2713"; }
 .alert-info { --a-bg: var(--accent-bg); --a-fg: var(--accent-fg); --a-dot: var(--accent); --a-line: transparent; }
+.toast { position: sticky; top: 0; z-index: 10; align-items: center; }
+.toast > span { flex: 1; }
+.toast-close { color: inherit; font-size: 16px; line-height: 1; }
 .alert .sha { background: color-mix(in srgb, var(--a-fg, var(--text)) 12%, transparent); }
 
 /* — details page — */

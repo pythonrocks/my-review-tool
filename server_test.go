@@ -902,14 +902,16 @@ func TestDetailsFailedAtPolicy(t *testing.T) {
 
 func TestDetailsNotFound(t *testing.T) {
 	cfg, p, q := reviewSetup(t)
-	for _, path := range []string{"/pr/a/b/9", "/pr/a/c/1", "/pr/a/b/x", "/pr/a/b/1.0", "/pr/a/b"} {
+	for _, path := range []string{"/pr/a/b/x", "/pr/a/b/1.0", "/pr/a/b"} {
 		if code, _ := details(t, cfg, p, q, path); code != http.StatusNotFound {
 			t.Errorf("GET %s = %d, want 404", path, code)
 		}
 	}
-	before := newPoller(cfg.Repositories, nil, noLogin)
-	if code, _ := details(t, cfg, before, q, "/pr/a/b/1"); code != http.StatusNotFound {
-		t.Errorf("before the first poll = %d, want 404", code)
+	// an integer number not in the list redirects to the dashboard (TestDetailsUnknownPRRedirects)
+	for _, path := range []string{"/pr/a/b/9", "/pr/a/c/1"} {
+		if code, _ := details(t, cfg, p, q, path); code != http.StatusSeeOther {
+			t.Errorf("GET %s = %d, want 303", path, code)
+		}
 	}
 }
 
@@ -1494,5 +1496,74 @@ func TestDetailsResolved(t *testing.T) {
 	_, diff, _ := do(newHandler(newConfigHolder(cfg, "myreview.json"), p, q, nil, notApproved, emptyFiles, offlineContent, noThreads, noResolve), localReq(http.MethodGet, "/pr/a/b/3?view=diff", ""))
 	if strings.Contains(diff, "Resolved since") || strings.Contains(diff, "Old bug") {
 		t.Errorf("diff view has resolved items:\n%s", diff)
+	}
+}
+
+func TestDetailsUnknownPRRedirects(t *testing.T) {
+	cfg := config{Repositories: []string{"a/b"}, Concurrency: 2}
+	p := newPoller(cfg.Repositories, func(_ context.Context, repo string) ([]pullRequest, error) {
+		return []pullRequest{{Repo: repo, Number: 1, Author: "x"}}, nil
+	}, noLogin)
+	p.poll(context.Background())
+	q := newReviewQueue(0, workflow{}, resultStore{dir: t.TempDir()})
+	os.MkdirAll(q.pending.dir(), 0700)
+	h := newHandler(newConfigHolder(cfg, "myreview.json"), p, q, nil, notApproved, offlineFiles, noContent, noThreads, noResolve)
+	do := func(path string, htmx bool) *httptest.ResponseRecorder {
+		rec, r := httptest.NewRecorder(), localReq(http.MethodGet, path, "")
+		if htmx {
+			r.Header.Set("HX-Request", "true")
+		}
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+
+	rec := do("/pr/a/b/999", false)
+	loc := rec.Header().Get("Location")
+	if rec.Code != http.StatusSeeOther || !strings.HasPrefix(loc, "/?") || !strings.Contains(loc, "notice=gone") {
+		t.Fatalf("status = %d, Location = %q, want 303 to /?…notice=gone", rec.Code, loc)
+	}
+	body := do(loc, false)
+	if body.Code != http.StatusOK || !strings.Contains(body.Body.String(), "Pull request a/b#999 is no longer in the list") || !strings.Contains(body.Body.String(), `id="toast" class="toast alert alert-error" role="alert"`) {
+		t.Errorf("dashboard %s: status %d, body without the gone toast:\n%s", loc, body.Code, body.Body)
+	}
+
+	if rec := do("/pr/a/b/999", true); rec.Code >= 300 || rec.Header().Get("HX-Redirect") != loc {
+		t.Errorf("htmx: status = %d, HX-Redirect = %q, want no 3xx and %q", rec.Code, rec.Header().Get("HX-Redirect"), loc)
+	}
+
+	do("/?author=x&hide_skipped=0", false) // sets the last-used filters
+	if loc := do("/pr/a/b/999", false).Header().Get("Location"); !strings.HasPrefix(loc, "/?") || !strings.Contains(loc, "author=x") || !strings.Contains(loc, "notice=gone") {
+		t.Errorf("Location = %q, want the last-used filters and notice=gone", loc)
+	}
+
+	for _, path := range []string{"/pr/a/b/999/status", "/pr/a/b/abc"} {
+		if rec := do(path, false); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: status = %d, want 404", path, rec.Code)
+		}
+	}
+}
+
+func TestDetailsUnknownPRBeforeFirstPoll(t *testing.T) {
+	cfg := config{Repositories: []string{"a/b"}, Concurrency: 2}
+	rec := get(t, cfg, "myreview.json", "/pr/a/b/999")
+	loc := rec.Header().Get("Location")
+	if rec.Code != http.StatusSeeOther || !strings.Contains(loc, "notice=loading") {
+		t.Fatalf("status = %d, Location = %q, want 303 with notice=loading", rec.Code, loc)
+	}
+	if body := get(t, cfg, "myreview.json", loc).Body.String(); !strings.Contains(body, "The pull request list is still loading") {
+		t.Errorf("dashboard %s has no loading toast", loc)
+	}
+}
+
+func TestDashboardNotice(t *testing.T) {
+	cfg := config{Repositories: []string{"a/b"}, Concurrency: 2}
+	for _, path := range []string{"/", "/?notice=bogus"} {
+		if body := get(t, cfg, "myreview.json", path).Body.String(); strings.Contains(body, `id="toast"`) {
+			t.Errorf("%s renders a toast", path)
+		}
+	}
+	body := get(t, cfg, "myreview.json", "/?notice=gone&pr=%3Cb%3Ex").Body.String()
+	if strings.Contains(body, "<b>x") || !strings.Contains(body, "This pull request is no longer in the list (merged, closed or no longer watched).") {
+		t.Errorf("pr=<b>x: want the generic text and no unescaped markup:\n%s", body)
 	}
 }
