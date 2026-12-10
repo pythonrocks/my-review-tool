@@ -51,7 +51,7 @@
 {{end}}</div>
 {{if .Compact}}<div class="review-controls">
 <button type="button" class="link-btn" hx-get="/pr/{{.PR.Repo}}/{{.PR.Number}}/review/summary?event=COMMENT" hx-target="#dialog-slot">Comment or request changes…</button>
-{{if not .OwnPR}}<form hx-post="/pr/{{.PR.Repo}}/{{.PR.Number}}/review" hx-target="#dialog-slot" hx-disabled-elt="find button" hx-indicator="find button"><input type="hidden" name="event" value="APPROVE"><input type="hidden" name="rev" value="{{.Rev}}"><input type="hidden" name="head" value="{{.PR.HeadSHA}}"><input type="hidden" name="expect" value="{{.ApproveExpect}}"><button>Approve</button></form>
+{{if not .OwnPR}}<form hx-post="/pr/{{.PR.Repo}}/{{.PR.Number}}/review" hx-target="#dialog-slot" hx-disabled-elt="find button" hx-indicator="find button"><input type="hidden" name="event" value="APPROVE"><input type="hidden" name="rev" value="{{.Rev}}"><input type="hidden" name="head" value="{{.PR.HeadSHA}}"><input type="hidden" name="expect" value="{{.ApproveExpect}}"><input type="hidden" name="quick" value="1"><input type="hidden" name="posted" value="{{.PostedHash}}"><button>Approve</button></form>
 {{end}}</div>
 {{else}}<form class="review-controls" hx-get="/pr/{{.PR.Repo}}/{{.PR.Number}}/review/summary" hx-target="#dialog-slot">
 <fieldset class="seg"><legend class="visually-hidden">Review decision</legend>
