@@ -247,6 +247,9 @@ func settingsForm(cfg config, agent string, repos ...string) url.Values {
 	if cfg.ShowDebug {
 		v.Set("show_debug", "1")
 	}
+	if cfg.AutoReview {
+		v.Set("auto_review", "1")
+	}
 	if cfg.CollectCommentStats {
 		v.Set("collect_comment_stats", "1")
 	}
@@ -544,5 +547,29 @@ func TestSettingsSaveShowDebug(t *testing.T) {
 	postSettings(t, h, v, true, appOrigin)
 	if h.get().ShowDebug || !strings.Contains(readFile(t, path), `"show_debug": false`) {
 		t.Error("unchecking did not turn it off")
+	}
+}
+
+func TestSettingsSaveAutoReview(t *testing.T) {
+	path := writeConfig(t, `{"repositories": ["a/b"], "concurrency": 3, "my_note": "keep"}`)
+	h, _ := holderFor(t, path)
+	if body := settingsReq(t, h, localReq(http.MethodGet, "/settings", "")).Body.String(); !strings.Contains(body,
+		`<input type="checkbox" name="auto_review" value="1" aria-describedby="auto-review-hint" checked><span>Run reviews automatically</span>`) {
+		t.Error("Run reviews automatically checkbox missing or unchecked")
+	}
+	v := settingsForm(h.get(), "", "a/b")
+	if v.Get("auto_review") != "1" {
+		t.Fatal("form does not send the checked box")
+	}
+	v.Del("auto_review") // unchecked: the browser sends no field
+	if rec := postSettings(t, h, v, true, appOrigin); rec.Header().Get("HX-Redirect") != "/" {
+		t.Fatalf("Save: %d %s", rec.Code, rec.Body)
+	}
+	saved := readFile(t, path)
+	if h.get().AutoReview || !strings.Contains(saved, `"auto_review": false`) || !strings.Contains(saved, `"my_note": "keep"`) || !strings.Contains(saved, `"concurrency": 3`) {
+		t.Errorf("auto_review %v, saved %s", h.get().AutoReview, saved)
+	}
+	if cfg, err := loadConfig(path); err != nil || cfg.AutoReview { // what the app reads after a restart
+		t.Errorf("reloaded auto_review = %v, err %v", cfg.AutoReview, err)
 	}
 }

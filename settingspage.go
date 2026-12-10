@@ -39,6 +39,7 @@ type settingsData struct {
 	Tab          string // the step key of the selected prompt tab
 	SkillsDir    string // skills_dir as written in the file
 	ShowDebug    bool
+	AutoReview   bool              // auto_review
 	CommentStats bool              // collect_comment_stats
 	FieldErrors  map[string]string // a save error by form field name
 }
@@ -52,7 +53,7 @@ var builtinPrompts = map[string]string{"code_review": codeReviewPrompt, "securit
 func (h *configHolder) settingsData(first bool, agent *string, repos []string, prompts, models map[string]string, skillsDir *string) settingsData {
 	cfg := h.get()
 	s := cfg.Steps
-	d := settingsData{First: first, Tab: "code_review", Repos: cfg.Repositories, ConfigPath: h.path, SkillsDir: cfg.skillsDirRaw, ShowDebug: cfg.ShowDebug, CommentStats: cfg.CollectCommentStats, Steps: []settingsStep{
+	d := settingsData{First: first, Tab: "code_review", Repos: cfg.Repositories, ConfigPath: h.path, SkillsDir: cfg.skillsDirRaw, ShowDebug: cfg.ShowDebug, AutoReview: cfg.AutoReview, CommentStats: cfg.CollectCommentStats, Steps: []settingsStep{
 		{Key: "code_review", Label: "Code review", Agent: s.CodeReview.Agent, Prompt: s.CodeReview.Prompt, Model: s.CodeReview.Model},
 		{Key: "security_review", Label: "Security review", Agent: s.SecurityReview.Agent, Prompt: s.SecurityReview.Prompt, Model: s.SecurityReview.Model},
 		{Key: "architectural_review", Label: "Architectural review", Agent: s.ArchitecturalReview.Agent, Prompt: s.ArchitecturalReview.Prompt, Model: s.ArchitecturalReview.Model},
@@ -196,6 +197,7 @@ func registerSettings(mux *http.ServeMux, ch *configHolder) {
 			Reconciliation:      r.PostFormValue("prompt_reconciliation"), ReconciliationModel: r.PostFormValue("model_reconciliation"),
 			ArchitecturalReview: r.PostFormValue("prompt_architectural_review"), ArchitecturalReviewModel: r.PostFormValue("model_architectural_review"),
 			Chat: r.PostFormValue("prompt_chat"), ShowDebug: r.PostFormValue("show_debug") == "1",
+			AutoReview:          r.PostFormValue("auto_review") == "1",
 			CollectCommentStats: r.PostFormValue("collect_comment_stats") == "1"}
 		_, err := ch.saveAndApply(r.Context(), in)
 		if err == nil {
@@ -214,7 +216,7 @@ func registerSettings(mux *http.ServeMux, ch *configHolder) {
 			map[string]string{"code_review": in.CodeReviewModel, "security_review": in.SecurityReviewModel, "architectural_review": in.ArchitecturalReviewModel,
 				"risk_assessment": in.RiskAssessmentModel, "reconciliation": in.ReconciliationModel},
 			&in.SkillsDir)
-		d.ShowDebug, d.CommentStats = in.ShowDebug, in.CollectCommentStats
+		d.ShowDebug, d.AutoReview, d.CommentStats = in.ShowDebug, in.AutoReview, in.CollectCommentStats
 		d.Error = err.Error()
 		var fe fieldError
 		if errors.As(err, &fe) {

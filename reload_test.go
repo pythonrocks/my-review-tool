@@ -96,10 +96,10 @@ func TestStatusBanner(t *testing.T) {
 		t.Errorf("new head = %s", body)
 	}
 	j.Status = statusOnDemand
-	if _, body := status(h, failed, "0000000"); body != `<div class="alert alert-info"><span>PR updated to abc123; click Review to review it.</span></div>`+headOnly {
+	if _, body := status(h, failed, "0000000"); body != `<div class="alert alert-info"><span>PR updated to abc123; click Run review to review it.</span></div>`+headOnly {
 		t.Errorf("new head on demand = %s", body)
 	}
-	if _, body := status(h, "", "0000000"); body != `<div class="alert alert-info"><span>PR updated to abc123; click Review to review it.</span></div>`+headOnly {
+	if _, body := status(h, "", "0000000"); body != `<div class="alert alert-info"><span>PR updated to abc123; click Run review to review it.</span></div>`+headOnly {
 		t.Errorf("new head on demand, page with no results = %s", body)
 	}
 	j.Status, j.SkipRule = statusSkipped, 2

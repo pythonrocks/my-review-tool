@@ -29,11 +29,11 @@
 </div>
 <div class="pr-actions">
 <a class="gh-link" href="{{.PR.URL}}">Open on GitHub ↗</a>
-{{if ne .Review.Status "skipped"}}<form method="post" action="/rerun" hx-post="/rerun" hx-swap="none" class="page-action"><input type="hidden" name="repo" value="{{.PR.Repo}}"><input type="hidden" name="number" value="{{.PR.Number}}"><input type="hidden" name="from" value="details"><button class="btn-sm btn-quiet">{{if eq .Review.Status "on demand"}}Review{{else}}Re-run review{{end}}</button></form>
+{{if ne .Review.Status "skipped"}}<form method="post" action="/rerun" hx-post="/rerun" hx-swap="none" class="page-action"><input type="hidden" name="repo" value="{{.PR.Repo}}"><input type="hidden" name="number" value="{{.PR.Number}}"><input type="hidden" name="from" value="details"><button class="btn-sm btn-quiet">{{if hasDoneReview .Review}}Re-run review{{else}}Run review{{end}}</button></form>
 {{end}}</div>
 </div>
 <div id="update-slot" role="status" hx-get="/pr/{{.PR.Repo}}/{{.PR.Number}}/status?results={{.Results}}&amp;head={{.PR.HeadSHA}}&amp;reviewed={{reviewed .Review}}&amp;view={{.View}}" hx-trigger="every 15s" hx-swap="innerHTML"></div>
-{{if .Review.Outdated}}<p class="alert alert-warning"><span>These results are for commit <code class="sha">{{short .Review.HeadSHA}}</code>; the pull request is now at <code class="sha">{{short .PR.HeadSHA}}</code>. {{if .PR.Draft}}Draft: click Re-run to review the new commits.{{else}}A new review is queued {{.QuietPeriod}} after the last push.{{end}}</span></p>
+{{if .Review.Outdated}}<p class="alert alert-warning"><span>These results are for commit <code class="sha">{{short .Review.HeadSHA}}</code>; the pull request is now at <code class="sha">{{short .PR.HeadSHA}}</code>. {{if .PR.Draft}}Draft: click Re-run review to review the new commits.{{else if not .AutoReview}}Automatic reviews are off: click Re-run review to review the new commits.{{else}}A new review is queued {{.QuietPeriod}} after the last push.{{end}}</span></p>
 {{end}}{{with .Submitted}}<p class="alert alert-success" role="status"><span>{{.}}</span></p>
 {{end}}<div class="decision-bar{{if .Compact}} compact{{end}}">
 <div class="verdict">
@@ -44,7 +44,7 @@
 {{if not .Compact}}{{with .Reasons}}<div class="verdict-reasons">{{range .}}<span class="text">{{.}}</span>{{end}}</div>
 {{end}}{{end}}{{else if eq .Review.Status "failed"}}<p class="alert alert-error"><span>Review failed at {{.Review.FailedStep}}: {{.Review.Reason}}.</span></p>
 {{else if eq .Review.Status "skipped"}}<p class="alert alert-info"><span>{{status .Review}}</span></p>
-{{else if eq .Review.Status "on demand"}}<p class="alert alert-info">Not reviewed automatically: {{.Review.Reason}}. Click Review to start it.</p>
+{{else if eq .Review.Status "on demand"}}<p class="alert alert-info">Not reviewed automatically: {{.Review.Reason}}. Click Run review to start it.</p>
 {{else if eq .Review.Status "running"}}<p class="alert alert-info"><span>Review running.</span></p>
 {{else if eq .Review.Status "queued"}}<p class="alert alert-info"><span>Review queued.</span></p>
 {{else}}<p class="alert alert-info"><span>Review not queued yet.</span></p>

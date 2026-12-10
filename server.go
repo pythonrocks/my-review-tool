@@ -50,28 +50,29 @@ var linksJS []byte
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
 var funcs = template.FuncMap{
-	"age":         func(created time.Time) string { return formatAge(time.Since(created)) },
-	"prKey":       prKey,
-	"status":      formatStatus,
-	"statusClass": statusClass,
-	"lower":       strings.ToLower,
-	"recClass":    recClass,
-	"reviewDots":  reviewDots,
-	"recLabel":    func(rec string) string { return strings.ToUpper(rec[:1]) + rec[1:] },
-	"pathEscape":  pathEscape,
-	"approvals":   approvalsView,
-	"join":        strings.Join,
-	"has":         slices.Contains[[]string, string],
-	"short":       shortSHA,
-	"stateClass":  func(state string) string { return "state-" + strings.ToLower(strings.Fields(state)[0]) }, // Draft edited is state-draft
-	"repoParts":   func(r string) []string { o, n, _ := strings.Cut(r, "/"); return []string{o, n} },
-	"row":         newRow,
-	"base":        path.Base,
-	"comment":     func(id string) bool { return commentNo(id) > 0 },
-	"runMetrics":  newRunView,
-	"chatMetrics": chatMetrics,
-	"compact":     func(n int) string { return formatTokens(int64(n)) },
-	"reviewed":    reviewedSHA,
+	"age":           func(created time.Time) string { return formatAge(time.Since(created)) },
+	"prKey":         prKey,
+	"status":        formatStatus,
+	"hasDoneReview": func(st jobStatus) bool { return rankedAs(st).Status == statusDone }, // the Run / Re-run caption; "reviewed" is taken
+	"statusClass":   statusClass,
+	"lower":         strings.ToLower,
+	"recClass":      recClass,
+	"reviewDots":    reviewDots,
+	"recLabel":      func(rec string) string { return strings.ToUpper(rec[:1]) + rec[1:] },
+	"pathEscape":    pathEscape,
+	"approvals":     approvalsView,
+	"join":          strings.Join,
+	"has":           slices.Contains[[]string, string],
+	"short":         shortSHA,
+	"stateClass":    func(state string) string { return "state-" + strings.ToLower(strings.Fields(state)[0]) }, // Draft edited is state-draft
+	"repoParts":     func(r string) []string { o, n, _ := strings.Cut(r, "/"); return []string{o, n} },
+	"row":           newRow,
+	"base":          path.Base,
+	"comment":       func(id string) bool { return commentNo(id) > 0 },
+	"runMetrics":    newRunView,
+	"chatMetrics":   chatMetrics,
+	"compact":       func(n int) string { return formatTokens(int64(n)) },
+	"reviewed":      reviewedSHA,
 	"commits": func(repo, reviewed, head string) commitsData {
 		return commitsData{Repo: repo, Reviewed: reviewed, Head: head}
 	},
@@ -637,6 +638,7 @@ type detailsData struct {
 	Login         string    // active gh login from the poll; empty until known
 	Review        jobStatus // zero when the queue does not know the PR yet
 	QuietPeriod   time.Duration
+	AutoReview    bool   // auto_review: the outdated alert says the new commits wait for Re-run review when off
 	View          string // "list", "diff" or "conversations"
 	TabOpen       int    // the unresolved GitHub threads, for the Conversations tab's pill
 	Conversations conversationsView
@@ -1486,7 +1488,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		reasons := approveReasons(pr, st, known)
 		confirm := confirmReasons(pr, st, known)
 		login := p.snapshot().Login
-		d := detailsData{PR: pr, Login: login, Review: st, QuietPeriod: q.quietPeriod, View: "list", Items: items, Comments: comments, Resolved: resolvedRows(st, pend), Rev: pend.Rev, OwnPR: ownPR(pr),
+		d := detailsData{PR: pr, Login: login, Review: st, QuietPeriod: q.quietPeriod, AutoReview: ch.get().AutoReview, View: "list", Items: items, Comments: comments, Resolved: resolvedRows(st, pend), Rev: pend.Rev, OwnPR: ownPR(pr),
 			Back: "/", Submitted: submittedLine(r.URL.Query()), ConfirmLines: confirm, ApproveExpect: approveHash(confirm), Results: resultID(st)}
 		lastQueryMu.Lock()
 		if lastQuery != "" {
@@ -1716,10 +1718,10 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		case id != qv.Get("results") && st.Status == statusFailed:
 			b.Text, b.Reload = fmt.Sprintf("The review of commit %s failed at %s: %s.", shortSHA(st.HeadSHA), st.FailedStep, st.Reason), true
 		case qv.Get("head") != pr.HeadSHA && st.Status == statusOnDemand:
-			b.Text = fmt.Sprintf("PR updated to %s; click Review to review it.", shortSHA(pr.HeadSHA))
+			b.Text = fmt.Sprintf("PR updated to %s; click Run review to review it.", shortSHA(pr.HeadSHA))
 		case qv.Get("head") != pr.HeadSHA && st.Status == statusSkipped:
 			b.Text = fmt.Sprintf("PR updated to %s; not reviewed (skipped by rule skip[%d]).", shortSHA(pr.HeadSHA), st.SkipRule)
-		case qv.Get("head") != pr.HeadSHA && pr.Draft:
+		case qv.Get("head") != pr.HeadSHA && (pr.Draft || !ch.get().AutoReview):
 			b.Text = fmt.Sprintf("PR updated to %s; Re-run to review it.", shortSHA(pr.HeadSHA))
 		case qv.Get("head") != pr.HeadSHA:
 			b.Text = fmt.Sprintf("PR updated to %s; review queued.", shortSHA(pr.HeadSHA))
