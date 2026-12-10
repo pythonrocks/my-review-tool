@@ -57,7 +57,7 @@ A minimal `myreview.json`:
 | `repositories` | `[]` | `owner/name` repositories to watch |
 | `concurrency` | `2` | how many reviews run at once |
 | `quiet_period` | `"5m"` | how long a pushed head must stay unchanged before it is reviewed again |
-| `auto_review_max_age` | `"168h"` | older PRs are reviewed only when you click Review |
+| `auto_review_max_age` | `"168h"` | older PRs are reviewed only when you click Run |
 | `steps` | `claude`, built-in prompts | agent (`claude` or `codex`) and `prompt_file` per step |
 | `skip` | `[]` | rules for PRs that are never reviewed |
 

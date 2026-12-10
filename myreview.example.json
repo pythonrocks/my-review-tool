@@ -3,6 +3,7 @@
   "concurrency": 2,
   "quiet_period": "5m",
   "auto_review_max_age": "168h",
+  "auto_review": true,
   "skills_dir": "",
   "steps": {
     "code_review": {"agent": "claude", "prompt_file": "", "model": ""},
