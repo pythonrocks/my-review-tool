@@ -45,6 +45,10 @@ func golden(t *testing.T, name, got string) {
 // byte for byte as before it; the golden files were written by the code before group rows existed.
 func TestDetailsWithoutGroupsGolden(t *testing.T) {
 	h, _, _ := diffSetup(t)
+	// tick and untick f0 by hand: its auto-check is used up, so opening it renders and stores as before
+	for _, v := range []string{"1", "0"} {
+		send(h, http.MethodPost, "/pr/a/b/3/points/f0/checked", url.Values{"checked": {v}})
+	}
 	for name, path := range map[string]string{"details-list.html": "/pr/a/b/3", "details-diff.html": "/pr/a/b/3?view=diff", "point-f0.html": "/pr/a/b/3/points/f0"} {
 		code, body := send(h, http.MethodGet, path, nil)
 		if code != http.StatusOK {

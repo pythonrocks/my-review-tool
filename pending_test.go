@@ -160,6 +160,42 @@ func TestCheckedEndpoint(t *testing.T) {
 	}
 }
 
+// Opening a point checks it the first time only; a later open, or a tick or untick by hand, uses that up.
+func TestAutoCheckOnOpen(t *testing.T) {
+	h, q, _ := pendingSetup(t)
+	f4 := pendingCheck{"f4", "dir/a b#?%.go", 7, "crit\nsecond line"}
+	code, body := send(h, http.MethodGet, "/pr/a/b/3/points/f4", nil)
+	if code != http.StatusOK {
+		t.Fatalf("open = %d", code)
+	}
+	mustContain(t, body, `<div class="point-body">`,
+		`<input type="checkbox" class="point-check" id="chk-f4" aria-label="Mark point 1 as checked" checked hx-post="/pr/a/b/3/points/f4/checked" hx-vals='{"checked": "0"}' hx-swap="outerHTML" hx-swap-oob="true">`,
+		`<span class="progress" id="progress" hx-swap-oob="true">1 of 8 checked</span>`)
+	if p := q.pending.get("a/b#3"); !reflect.DeepEqual(p.Checked, []pendingCheck{f4}) || !reflect.DeepEqual(p.Seen, []pendingCheck{f4}) || p.Rev != 1 {
+		t.Fatalf("after open: %+v", p)
+	}
+	_, again := send(h, http.MethodGet, "/pr/a/b/3/points/f4?view=diff", nil) // the other view: already seen
+	if strings.Contains(again, "hx-swap-oob") || q.pending.get("a/b#3").Rev != 1 {
+		t.Errorf("second open wrote or swapped: %q", again)
+	}
+	send(h, http.MethodPost, "/pr/a/b/3/points/f4/checked", url.Values{"checked": {"0"}})
+	rev := q.pending.get("a/b#3").Rev
+	_, again = send(h, http.MethodGet, "/pr/a/b/3/points/f4", nil)
+	if p := q.pending.get("a/b#3"); strings.Contains(again, `id="chk-f4"`) || len(p.Checked) != 0 || p.Rev != rev {
+		t.Errorf("open after uncheck: %+v %q", p, again)
+	}
+	// ticked and unticked by hand before it was ever opened: opening leaves it unchecked
+	send(h, http.MethodPost, "/pr/a/b/3/points/p0/checked", url.Values{"checked": {"1"}})
+	send(h, http.MethodPost, "/pr/a/b/3/points/p0/checked", url.Values{"checked": {"0"}})
+	rev = q.pending.get("a/b#3").Rev
+	if _, body := send(h, http.MethodGet, "/pr/a/b/3/points/p0", nil); strings.Contains(body, `id="chk-p0"`) {
+		t.Errorf("open after a manual untick swapped the checkbox: %q", body)
+	}
+	if p := q.pending.get("a/b#3"); len(p.Checked) != 0 || len(p.Seen) != 2 || p.Rev != rev {
+		t.Errorf("open after a manual untick: %+v", p)
+	}
+}
+
 func TestDraftEndpoints(t *testing.T) {
 	h, q, _ := pendingSetup(t)
 	draft := func(id string) pendingDraft {
@@ -383,19 +419,21 @@ func TestPendingReplies(t *testing.T) {
 }
 
 // The review speed clock: the full details GET starts it once per result; partials and the post-submit redirect never.
+// (Opening a point does write once: its auto-check, so that GET bumps Rev but leaves the clock alone.)
 func TestReviewClock(t *testing.T) {
 	h, q, j := pendingSetup(t)
 	for _, path := range []string{"/pr/a/b/3?submitted=COMMENT&n=0", "/pr/a/b/3/status?results=x&head=abc123",
 		"/pr/a/b/3/points/f4", "/pr/a/b/3/review/summary?event=COMMENT"} {
 		send(h, http.MethodGet, path, nil)
-		if p := q.pending.get("a/b#3"); !p.OpenedAt.IsZero() || p.OpenedResult != "" || p.Rev != 0 {
+		if p := q.pending.get("a/b#3"); !p.OpenedAt.IsZero() || p.OpenedResult != "" {
 			t.Errorf("GET %s set the clock: %+v", path, p)
 		}
 	}
+	rev := q.pending.get("a/b#3").Rev
 	start := time.Now()
 	pageOf(t, h)
 	first := q.pending.get("a/b#3")
-	if first.OpenedAt.Before(start) || first.OpenedAt.Location() != time.UTC || first.OpenedResult != resultID(q.statuses()["a/b#3"]) || first.Rev != 1 {
+	if first.OpenedAt.Before(start) || first.OpenedAt.Location() != time.UTC || first.OpenedResult != resultID(q.statuses()["a/b#3"]) || first.Rev != rev+1 {
 		t.Fatalf("first GET: %+v", first)
 	}
 	pageOf(t, h)

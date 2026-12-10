@@ -218,7 +218,7 @@
 <div class="editor-actions"><button class="btn-sm">Add reply to review</button></div>
 </form></details></div>
 </div>{{end}}{{define "conversation-reply-saved"}}{{template "conversation-reply" .Reply}}{{template "submit-count" .Details}}{{template "pending-error" .}}{{end}}{{define "thread-saved"}}{{template "thread" .Thread}}{{template "submit-count" .Details}}{{template "pending-error" .}}{{end}}
-{{define "check"}}<input type="checkbox" class="point-check" id="chk-{{.ID}}" aria-label="Mark point {{.No}} as checked"{{if .Checked}} checked{{end}} hx-post="/pr/{{.Report.Repo}}/{{.Report.Number}}/points/{{.ID}}/checked" hx-vals='{"checked": "{{if .Checked}}0{{else}}1{{end}}"}' hx-swap="outerHTML">{{end}}
+{{define "check"}}<input type="checkbox" class="point-check" id="chk-{{.ID}}" aria-label="Mark point {{.No}} as checked"{{if .Checked}} checked{{end}} hx-post="/pr/{{.Report.Repo}}/{{.Report.Number}}/points/{{.ID}}/checked" hx-vals='{"checked": "{{if .Checked}}0{{else}}1{{end}}"}' hx-swap="outerHTML"{{if .OOB}} hx-swap-oob="true"{{end}}>{{end}}
 {{define "progress"}}<span class="progress" id="progress" hx-swap-oob="true">{{.CheckedN}} of {{len .Items}} checked</span>{{end}}
 {{define "submit-count"}}<button id="submit-count" hx-swap-oob="true">Submit review ({{.InReview}})</button>{{end}}
 {{/* review-mark: 💬 on a point whose draft is in the review or posted; always rendered so the include response's oob swap has a target. */}}
