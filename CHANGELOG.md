@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.4.0](https://github.com/pythonrocks/my-review-tool/compare/v1.3.0...v1.4.0) (2026-12-10)
+
+
+### Features
+
+* add a setting to turn automatic reviews off ([#44](https://github.com/pythonrocks/my-review-tool/issues/44)) ([e05e6de](https://github.com/pythonrocks/my-review-tool/commit/e05e6de36cbfe94305f6fbc79a006acf91fa5f7e))
+* check a review point automatically the first time it is opened ([#48](https://github.com/pythonrocks/my-review-tool/issues/48)) ([79e4e79](https://github.com/pythonrocks/my-review-tool/commit/79e4e792e82fd81bdc5d4d74d06f8cd985927679))
+
+
+### Bug Fixes
+
+* one-click Approve works after checks and marks, shows a fresh dialog when posted content changed ([#47](https://github.com/pythonrocks/my-review-tool/issues/47)) ([f3414b2](https://github.com/pythonrocks/my-review-tool/commit/f3414b287482fc3aa8faff9537f74a5837321eee))
+* redirect an unknown PR on the details route to the dashboard with an error toast ([#49](https://github.com/pythonrocks/my-review-tool/issues/49)) ([467c260](https://github.com/pythonrocks/my-review-tool/commit/467c260b624e77d592f1510ed2ecf6134803a87f))
+
 ## [1.3.0](https://github.com/pythonrocks/my-review-tool/compare/v1.2.0...v1.3.0) (2026-12-04)
 
 
