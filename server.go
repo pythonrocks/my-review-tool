@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1120,7 +1121,11 @@ type indexData struct {
 	Pending      map[string]bool      // configured repositories not fetched yet and without an error (none while a global error shows)
 	OOB          bool                 // the "poll" template renders the poller as an htmx out-of-band swap
 	ShowDebug    bool                 // show_debug: the header links to /debug
+	Notice       string               // the toast text of ?notice= (full page only), empty for none
 }
+
+// noticePR is the pr value a gone notice may name; anything else gets the generic text.
+var noticePR = regexp.MustCompile(`^[\w.-]+/[\w.-]+#\d+$`)
 
 // dashFilter is the dashboard filters of a GET / query; the zero value filters nothing,
 // but parseFilter of an empty query turns Hide skipped and Hide drafts on (the default).
@@ -1599,6 +1604,15 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		lastQueryMu.Lock()
 		lastQuery = d.Query
 		lastQueryMu.Unlock()
+		switch r.URL.Query().Get("notice") {
+		case "gone":
+			d.Notice = "This pull request is no longer in the list (merged, closed or no longer watched)."
+			if pr := r.URL.Query().Get("pr"); noticePR.MatchString(pr) {
+				d.Notice = "Pull request " + pr + " is no longer in the list (merged, closed or no longer watched)."
+			}
+		case "loading":
+			d.Notice = "The pull request list is still loading; try again in a moment."
+		}
 		for _, pr := range snap.PRs {
 			if st, known := review[prKey(pr)]; f.match(pr, st, known, snap.Login) {
 				d.Rows = append(d.Rows, pr)
@@ -1670,7 +1684,22 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 	mux.HandleFunc("GET /pr/{owner}/{name}/{number}", func(w http.ResponseWriter, r *http.Request) {
 		pr, ok := pathPR(r)
 		if !ok {
-			http.NotFound(w, r)
+			if _, err := strconv.Atoi(r.PathValue("number")); err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			// back to the dashboard with its last-used filters and a toast saying why
+			v := url.Values{"notice": {"gone"}, "pr": {r.PathValue("owner") + "/" + r.PathValue("name") + "#" + r.PathValue("number")}}
+			if !p.snapshot().FirstPollDone {
+				v = url.Values{"notice": {"loading"}}
+			}
+			target := "/?"
+			lastQueryMu.Lock()
+			if lastQuery != "" {
+				target += lastQuery + "&"
+			}
+			lastQueryMu.Unlock()
+			seeOther(w, r, target+v.Encode())
 			return
 		}
 		q.chat.endIf(func(key string) bool { return key != prKey(pr) }) // another PR's chat
