@@ -184,8 +184,8 @@ func TestIndexTable(t *testing.T) {
 	p.poll(context.Background())
 	body := getWith(t, cfg, "myreview.json", p, "/?hidedrafts=0").Body.String() // drafts are hidden by default
 	header := "<tr><th title=\"Review requested\"><span aria-hidden=\"true\">⭐</span><span class=\"visually-hidden\">Review requested</span></th><th>Repository</th><th>Pull request</th><th>Author</th><th>Age</th><th>Size</th><th>Draft</th><th>Status</th><th>Review</th><th>Risk</th><th>Recommendation</th><th></th></tr>"
-	ready := `<tr><td></td><td class="repo"><span class="org">c</span><br>d</td><td class="pr"><a id="pr-c/d-3" href="https://github.com/c/d/pull/3"><span class="num">#3</span>Ready &lt;script&gt;alert(1)&lt;/script&gt;</a></td><td>ghost</td><td class="age">3h</td><td></td><td></td><td></td><td><span class="badge status-not-queued">not queued</span></td><td></td><td></td><td class="actions"><a class="btn btn-sm btn-quiet" id="details-c/d-3" href="/pr/c/d/3">Details</a> <form method="post" action="/rerun" hx-post="/rerun" hx-target="closest tr" hx-swap="outerHTML" hx-sync="#pr-list:queue all"><input type="hidden" name="repo" value="c/d"><input type="hidden" name="number" value="3"><input type="hidden" name="filter" value="hidedrafts=0"><button class="btn-sm btn-quiet" id="rerun-c/d-3">Re-run</button></form></td></tr>`
-	draft := `<tr><td></td><td class="repo"><span class="org">a</span><br>b</td><td class="pr"><a id="pr-a/b-7" href="https://github.com/a/b/pull/7"><span class="num">#7</span>Old draft</a></td><td>alice</td><td class="age">2d</td><td></td><td><span class="badge plain">draft</span></td><td></td><td><span class="badge status-not-queued">not queued</span></td><td></td><td></td><td class="actions"><a class="btn btn-sm btn-quiet" id="details-a/b-7" href="/pr/a/b/7">Details</a> <form method="post" action="/rerun" hx-post="/rerun" hx-target="closest tr" hx-swap="outerHTML" hx-sync="#pr-list:queue all"><input type="hidden" name="repo" value="a/b"><input type="hidden" name="number" value="7"><input type="hidden" name="filter" value="hidedrafts=0"><button class="btn-sm btn-quiet" id="rerun-a/b-7">Re-run</button></form></td></tr>`
+	ready := `<tr><td></td><td class="repo"><span class="org">c</span><br>d</td><td class="pr"><a id="pr-c/d-3" href="https://github.com/c/d/pull/3"><span class="num">#3</span>Ready &lt;script&gt;alert(1)&lt;/script&gt;</a></td><td>ghost</td><td class="age">3h</td><td></td><td></td><td></td><td><span class="badge status-not-queued">not queued</span></td><td></td><td></td><td class="actions"><a class="btn btn-sm btn-quiet" id="details-c/d-3" href="/pr/c/d/3">Details</a> <form method="post" action="/rerun" hx-post="/rerun" hx-target="closest tr" hx-swap="outerHTML" hx-sync="#pr-list:queue all"><input type="hidden" name="repo" value="c/d"><input type="hidden" name="number" value="3"><input type="hidden" name="filter" value="hidedrafts=0"><button class="btn-sm btn-quiet" id="rerun-c/d-3">Run</button></form></td></tr>`
+	draft := `<tr><td></td><td class="repo"><span class="org">a</span><br>b</td><td class="pr"><a id="pr-a/b-7" href="https://github.com/a/b/pull/7"><span class="num">#7</span>Old draft</a></td><td>alice</td><td class="age">2d</td><td></td><td><span class="badge plain">draft</span></td><td></td><td><span class="badge status-not-queued">not queued</span></td><td></td><td></td><td class="actions"><a class="btn btn-sm btn-quiet" id="details-a/b-7" href="/pr/a/b/7">Details</a> <form method="post" action="/rerun" hx-post="/rerun" hx-target="closest tr" hx-swap="outerHTML" hx-sync="#pr-list:queue all"><input type="hidden" name="repo" value="a/b"><input type="hidden" name="number" value="7"><input type="hidden" name="filter" value="hidedrafts=0"><button class="btn-sm btn-quiet" id="rerun-a/b-7">Run</button></form></td></tr>`
 	mustContain(t, body, `<div class="table-scroll">`+"\n"+`<table class="pr-table">`)
 	h, r, d := strings.Index(body, header), strings.Index(body, ready), strings.Index(body, draft)
 	if h < 0 || r < 0 || d < 0 || !(h < r && r < d) {
@@ -373,7 +373,7 @@ func TestIndexLogin(t *testing.T) {
 // reviewSetup returns a polled poller with a/b#1..#5 (all requesting review) and a queue that knows #1..#4
 // with the given statuses. Limit 0 keeps re-run jobs queued, so nothing runs.
 func reviewSetup(t *testing.T) (config, *poller, *reviewQueue) {
-	cfg := config{Repositories: []string{"a/b"}, Concurrency: 2}
+	cfg := config{Repositories: []string{"a/b"}, Concurrency: 2, AutoReview: true}
 	var prs []pullRequest
 	for n := 1; n <= 5; n++ {
 		prs = append(prs, pullRequest{Repo: "a/b", Number: n, Created: day(n), Requested: true})
@@ -400,7 +400,7 @@ func ind(label, visual string) string {
 
 func TestIndexReviewColumn(t *testing.T) {
 	cfg, p, q := reviewSetup(t)
-	check := func(n int, want, risk, rec string) {
+	check := func(n int, want, risk, rec, caption string) {
 		t.Helper()
 		body := serve(cfg, "myreview.json", p, q, localReq(http.MethodGet, "/?mine=1", "")).Body.String()
 		// the ⭐ cell comes first; Draft and Approved are empty
@@ -408,7 +408,7 @@ func TestIndexReviewColumn(t *testing.T) {
 		if !strings.Contains(body, first) || strings.Contains(body, "dot status-done") {
 			t.Errorf("#%d: want %q first and no done dot:\n%s", n, first, body)
 		}
-		cell := fmt.Sprintf(`</td><td></td><td></td><td>%s</td><td>%s</td><td>%s</td><td class="actions"><a class="btn btn-sm btn-quiet" id="details-a/b-%d" href="/pr/a/b/%d">Details</a> <form method="post" action="/rerun" hx-post="/rerun" hx-target="closest tr" hx-swap="outerHTML" hx-sync="#pr-list:queue all"><input type="hidden" name="repo" value="a/b"><input type="hidden" name="number" value="%d"><input type="hidden" name="filter" value="mine=1"><button class="btn-sm btn-quiet" id="rerun-a/b-%d">Re-run</button></form></td>`, want, risk, rec, n, n, n, n)
+		cell := fmt.Sprintf(`</td><td></td><td></td><td>%s</td><td>%s</td><td>%s</td><td class="actions"><a class="btn btn-sm btn-quiet" id="details-a/b-%d" href="/pr/a/b/%d">Details</a> <form method="post" action="/rerun" hx-post="/rerun" hx-target="closest tr" hx-swap="outerHTML" hx-sync="#pr-list:queue all"><input type="hidden" name="repo" value="a/b"><input type="hidden" name="number" value="%d"><input type="hidden" name="filter" value="mine=1"><button class="btn-sm btn-quiet" id="rerun-a/b-%d">%s</button></form></td>`, want, risk, rec, n, n, n, n, caption)
 		if !strings.Contains(body, cell) {
 			t.Errorf("#%d: body missing %q:\n%s", n, cell, body)
 		}
@@ -421,11 +421,11 @@ func TestIndexReviewColumn(t *testing.T) {
 	for i, want := range []string{`<span class="badge status-queued">queued</span>`, `<span class="badge status-running">running</span>`,
 		ind("Review done: 0 critical, 0 high, 0 medium, 0 low", `<span class="dot zero">0</span><span class="dot zero">0</span><span class="dot zero">0</span><span class="dot zero">0</span>`), `<span class="badge status-failed">failed: code review: exit &lt;1&gt;</span>`,
 		`<span class="badge status-not-queued">not queued</span>`} {
-		risk, rec := "", ""
+		risk, rec, caption := "", "", "Run" // a failed first run, queued, running or not queued: nothing reviewed yet
 		if i == 2 {
-			risk, rec = ind("Risk: Medium", `<span class="meter risk-medium"></span>`), human
+			risk, rec, caption = ind("Risk: Medium", `<span class="meter risk-medium"></span>`), human, "Re-run"
 		}
-		check(i+1, want, risk, rec)
+		check(i+1, want, risk, rec, caption)
 	}
 	j := q.jobs[prKey(pullRequest{Repo: "a/b", Number: 3})]
 	for _, tc := range []struct {
@@ -451,7 +451,41 @@ func TestIndexReviewColumn(t *testing.T) {
 			j.Findings = append(j.Findings, taggedFinding{Step: "code review", finding: finding{Severity: sev}})
 		}
 		j.Risk, j.Recommendation = tc.risk, tc.rec
-		check(3, tc.want, tc.rInd, tc.recInd)
+		check(3, tc.want, tc.rInd, tc.recInd, "Re-run")
+	}
+}
+
+// TestRerunCaption: Re-run once a review is done, even while outdated, queued or running again; Run otherwise.
+func TestRerunCaption(t *testing.T) {
+	cfg, p, q := reviewSetup(t)
+	done := jobStatus{Status: statusDone}
+	for _, tc := range []struct {
+		name string
+		st   jobStatus
+		want string
+	}{
+		{"not queued", jobStatus{}, "Run"},
+		{"on demand", jobStatus{Status: statusOnDemand, Reason: "automatic reviews are off"}, "Run"},
+		{"failed first run", jobStatus{Status: statusFailed, FailedStep: "prepare", Reason: "x"}, "Run"},
+		{"queued first run", jobStatus{Status: statusQueued}, "Run"},
+		{"done", done, "Re-run"},
+		{"outdated done", jobStatus{Status: statusDone, Outdated: true}, "Re-run"},
+		{"queued after done", jobStatus{Status: statusQueued, last: &done}, "Re-run"},
+		{"running after done", jobStatus{Status: statusRunning, last: &done}, "Re-run"},
+	} {
+		pr := pullRequest{Repo: "a/b", Number: 5}
+		q.jobs[prKey(pr)] = &job{pr: pr, jobStatus: tc.st}
+		if tc.st.Status == "" {
+			delete(q.jobs, prKey(pr))
+		}
+		body := serve(cfg, "myreview.json", p, q, localReq(http.MethodGet, "/?hideskipped=0", "")).Body.String()
+		if want := `id="rerun-a/b-5">` + tc.want + `</button>`; !strings.Contains(body, want) {
+			t.Errorf("%s: dashboard missing %s", tc.name, want)
+		}
+		_, body = details(t, cfg, p, q, "/pr/a/b/5")
+		if want := `<button class="btn-sm btn-quiet">` + tc.want + ` review</button>`; !strings.Contains(body, want) {
+			t.Errorf("%s: details page missing %s", tc.name, want)
+		}
 	}
 }
 
@@ -892,7 +926,7 @@ func TestIndexOutdatedPrefix(t *testing.T) {
 }
 
 func TestDetailsOutdated(t *testing.T) {
-	cfg := config{Repositories: []string{"a/b"}, Concurrency: 2}
+	cfg := config{Repositories: []string{"a/b"}, Concurrency: 2, AutoReview: true}
 	prs := []pullRequest{{Repo: "a/b", Number: 1, HeadSHA: "1111111222"}, {Repo: "a/b", Number: 2, HeadSHA: "3333333444", Draft: true}}
 	p := newPoller(cfg.Repositories, (&fakeFetch{prs: map[string][]pullRequest{"a/b": prs}}).fetch, noLogin)
 	p.poll(context.Background())
@@ -909,10 +943,13 @@ func TestDetailsOutdated(t *testing.T) {
 	}
 	mustContain(t, body, `<p class="alert alert-warning"><span>These results are for commit <code class="sha">abcdef0</code>; the pull request is now at <code class="sha">1111111</code>. A new review is queued 5m0s after the last push.</span></p>`+"\n<div class=\"decision-bar\">")
 	_, body = details(t, cfg, p, q, "/pr/a/b/2")
-	mustContain(t, body, `<p class="alert alert-warning"><span>These results are for commit <code class="sha">abcdef0</code>; the pull request is now at <code class="sha">3333333</code>. Draft: click Re-run to review the new commits.</span></p>`+"\n<div class=\"decision-bar\">")
+	mustContain(t, body, `<p class="alert alert-warning"><span>These results are for commit <code class="sha">abcdef0</code>; the pull request is now at <code class="sha">3333333</code>. Draft: click Re-run review to review the new commits.</span></p>`+"\n<div class=\"decision-bar\">")
 	if strings.Contains(body, "http-equiv=\"refresh\"") {
 		t.Error("outdated draft page refreshes")
 	}
+	cfg.AutoReview = false
+	_, body = details(t, cfg, p, q, "/pr/a/b/1")
+	mustContain(t, body, `<code class="sha">1111111</code>. Automatic reviews are off: click Re-run review to review the new commits.</span></p>`)
 	q.jobs[prKey(prs[0])].Outdated = false
 	if _, body = details(t, cfg, p, q, "/pr/a/b/1"); strings.Contains(body, "These results") || strings.Contains(body, "http-equiv=\"refresh\"") {
 		t.Errorf("current result shows the outdated line or refreshes:\n%s", body)
@@ -1058,7 +1095,7 @@ func TestIndexOnDemand(t *testing.T) {
 	cfg, p, q := onDemandSetup(t)
 	body := serve(cfg, "myreview.json", p, q, localReq(http.MethodGet, "/", "")).Body.String()
 	mustContain(t, body, `<span class="badge plain" title="on demand: created more than 168h0m0s ago">on demand</span>`,
-		`<button class="btn-sm btn-quiet" id="rerun-a/b-5">Review</button>`)
+		`<button class="btn-sm btn-quiet" id="rerun-a/b-5">Run</button>`)
 }
 
 func TestRerunOnDemand(t *testing.T) {
@@ -1069,14 +1106,14 @@ func TestRerunOnDemand(t *testing.T) {
 	if rec.Code != http.StatusOK || q.statuses()["a/b#5"].Status != statusQueued {
 		t.Fatalf("got %d, a/b#5 %s:\n%s", rec.Code, q.statuses()["a/b#5"].Status, rec.Body.String())
 	}
-	mustContain(t, rec.Body.String(), `<span class="badge status-queued">queued</span>`, `id="rerun-a/b-5">Re-run</button>`)
+	mustContain(t, rec.Body.String(), `<span class="badge status-queued">queued</span>`, `id="rerun-a/b-5">Run</button>`)
 }
 
 func TestDetailsOnDemand(t *testing.T) {
 	cfg, p, q := onDemandSetup(t)
 	_, body := details(t, cfg, p, q, "/pr/a/b/5")
-	mustContain(t, body, `<p class="alert alert-info">Not reviewed automatically: created more than 168h0m0s ago. Click Review to start it.</p>`,
-		`<input type="hidden" name="from" value="details"><button class="btn-sm btn-quiet">Review</button>`)
+	mustContain(t, body, `<p class="alert alert-info">Not reviewed automatically: created more than 168h0m0s ago. Click Run review to start it.</p>`,
+		`<input type="hidden" name="from" value="details"><button class="btn-sm btn-quiet">Run review</button>`)
 }
 
 func TestStylesheet(t *testing.T) {

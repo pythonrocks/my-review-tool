@@ -34,9 +34,16 @@ func TestLoadConfigDefaults(t *testing.T) {
 		if err != nil {
 			t.Errorf("%s: %v", body, err)
 		}
-		if len(cfg.Repositories) != 0 || cfg.Concurrency != 2 {
-			t.Errorf("%s: cfg = %+v, want empty list and concurrency 2", body, cfg)
+		if len(cfg.Repositories) != 0 || cfg.Concurrency != 2 || !cfg.AutoReview {
+			t.Errorf("%s: cfg = %+v, want empty list, concurrency 2 and auto_review on", body, cfg)
 		}
+	}
+}
+
+func TestLoadConfigAutoReviewOff(t *testing.T) {
+	cfg, err := loadConfig(writeConfig(t, `{"auto_review": false}`))
+	if err != nil || cfg.AutoReview {
+		t.Errorf("auto_review = %v, err %v", cfg.AutoReview, err)
 	}
 }
 

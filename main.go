@@ -127,6 +127,7 @@ func main() {
 	q := newReviewQueue(cfg.Concurrency, newWorkflow(cfg, ghPolicy, runAgent), store)
 	q.quietPeriod = cfg.QuietPeriod.Duration
 	q.maxAge = cfg.autoReviewMaxAge
+	q.autoReview = cfg.AutoReview
 	q.skip = cfg.Skip
 	q.record = mdb.record
 	q.recordReview = mdb.recordReview
@@ -142,6 +143,7 @@ func main() {
 	ch.onApply = func(c config) {
 		p.setRepos(c.Repositories)
 		q.setWorkflow(newWorkflow(c, ghPolicy, runAgent))
+		q.setAutoReview(c.AutoReview)
 	}
 	p.onPoll = func(s pollSnapshot) {
 		q.sync(s.PRs)

@@ -68,6 +68,11 @@
 <div id="repo-suggest" class="repo-suggest"></div>
 </div>
 </section>
+<section class="panel" aria-labelledby="reviews-h">
+<h2 id="reviews-h">Reviews</h2>
+<label class="choice"><input type="checkbox" name="auto_review" value="1" aria-describedby="auto-review-hint"{{if .AutoReview}} checked{{end}}><span>Run reviews automatically</span></label>
+<p class="muted" id="auto-review-hint">Off: a review starts only when you click Run or Re-run.</p>
+</section>
 <section class="panel" aria-labelledby="debug-h">
 <h2 id="debug-h">Debug</h2>
 <label class="choice"><input type="checkbox" name="show_debug" value="1" aria-describedby="debug-hint"{{if .ShowDebug}} checked{{end}}><span>Show debug data</span></label>

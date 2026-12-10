@@ -21,7 +21,7 @@ const (
 	statusDone     = "done"
 	statusFailed   = "failed"
 	statusSkipped  = "skipped"   // matches a skip rule; never saved, recomputed on every sync
-	statusOnDemand = "on demand" // no saved result and older than maxAge; never saved, recomputed on every sync
+	statusOnDemand = "on demand" // no saved result and older than maxAge or automatic reviews off; never saved, recomputed on every sync
 )
 
 type stepResult struct {
@@ -355,21 +355,29 @@ type reviewQueue struct {
 	chat         *chatManager       // the AI reviewer chat; nil in tests that do not chat
 	metrics      *metricsDB         // read by the Statistics page; nil: unavailable
 
-	mu      sync.Mutex
-	jobs    map[string]*job // by prKey
-	fifo    []string        // keys of queued jobs
-	running int
+	mu         sync.Mutex
+	jobs       map[string]*job // by prKey
+	fifo       []string        // keys of queued jobs
+	running    int
+	autoReview bool // false: PRs with no saved result are on demand and outdated results are not requeued
 }
 
 // shortcut: file I/O under the queue lock; files are small and local, move it out if it shows up in latency.
 func newReviewQueue(limit int, wf workflow, store resultStore) *reviewQueue {
-	return &reviewQueue{wf: wf, limit: limit, store: store, pending: newPendingStore(store), jobs: map[string]*job{}, now: time.Now}
+	return &reviewQueue{wf: wf, limit: limit, store: store, pending: newPendingStore(store), jobs: map[string]*job{}, now: time.Now, autoReview: true}
+}
+
+// setAutoReview turns automatic reviews on or off from the next sync; queued and running reviews are kept.
+func (q *reviewQueue) setAutoReview(on bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.autoReview = on
 }
 
 func prKey(pr pullRequest) string { return fmt.Sprintf("%s#%d", pr.Repo, pr.Number) }
 
 // sync restores or queues PRs it has not seen, in the order given (marking ones older than maxAge with no saved result on demand), follows new commits of known PRs,
-// queues a ready PR's outdated result once its head has been quiet for quietPeriod,
+// (or all of them when autoReview is off), queues a ready PR's outdated result (only when autoReview is on) once its head has been quiet for quietPeriod,
 // marks PRs matching a skip rule as skipped (cancelling their job and deleting their result),
 // and cancels and forgets PRs no longer listed.
 func (q *reviewQueue) sync(prs []pullRequest) {
@@ -399,6 +407,8 @@ func (q *reviewQueue) sync(prs []pullRequest) {
 				if st.Metrics != nil {
 					q.jobs[k].attempt = st.Metrics.Attempt // a Re-run after a restart counts on
 				}
+			} else if !q.autoReview {
+				q.jobs[k] = &job{pr: pr, jobStatus: jobStatus{Status: statusOnDemand, Reason: "automatic reviews are off"}, seenAt: now}
 			} else if q.maxAge > 0 && now.Sub(pr.Created) > q.maxAge {
 				q.jobs[k] = &job{pr: pr, jobStatus: jobStatus{Status: statusOnDemand, Reason: fmt.Sprintf("created more than %s ago", q.maxAge)}, seenAt: now}
 			} else {
@@ -417,7 +427,7 @@ func (q *reviewQueue) sync(prs []pullRequest) {
 		j = q.jobs[k]
 		j.pr = pr
 		j.Outdated = (j.Status == statusDone || j.Status == statusFailed) && pr.HeadSHA != "" && j.HeadSHA != pr.HeadSHA
-		if j.Outdated && !pr.Draft && now.Sub(j.seenAt) >= q.quietPeriod {
+		if j.Outdated && !pr.Draft && q.autoReview && now.Sub(j.seenAt) >= q.quietPeriod {
 			q.enqueue(k, pr)
 		}
 	}

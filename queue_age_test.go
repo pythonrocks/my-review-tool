@@ -128,3 +128,79 @@ func TestQueueAgeZeroQueuesAll(t *testing.T) {
 		t.Fatalf("started %s", c.pr)
 	}
 }
+
+func TestQueueAutoOffOnDemand(t *testing.T) {
+	q, f, now := ageQueue(t, t.TempDir())
+	q.setAutoReview(false)
+	young := apr(1, "h1", *now, time.Hour)
+	q.sync([]pullRequest{young})
+	if st := q.statuses()[key(1)]; st.Status != statusOnDemand || st.Reason != "automatic reviews are off" {
+		t.Fatalf("status %+v", st)
+	}
+	idle(t, q, f)
+	noCall(t, f)
+	if !q.rerun(key(1)) {
+		t.Fatal("rerun: unknown PR")
+	}
+	f.next(t).ret <- nil
+	waitStatus(t, q, 1, statusDone)
+}
+
+func TestQueueAutoOffOutdatedNotRequeued(t *testing.T) {
+	q, f, now := clockQueue(t, t.TempDir(), 1, 5*time.Minute)
+	reviewed(t, q, f, 0, hpr(1, "h1"))
+	q.setAutoReview(false)
+	q.sync([]pullRequest{hpr(1, "h2")})
+	*now = now.Add(time.Hour)
+	q.sync([]pullRequest{hpr(1, "h2")})
+	if !outdated(q, 1) || status(q, 1) != statusDone {
+		t.Fatalf("outdated %v, status %q", outdated(q, 1), status(q, 1))
+	}
+	idle(t, q, f)
+}
+
+func TestQueueAutoOffKeepsRunning(t *testing.T) {
+	q, f, _ := clockQueue(t, t.TempDir(), 1, 5*time.Minute)
+	q.sync([]pullRequest{hpr(1, "h1")})
+	c := f.next(t)
+	q.setAutoReview(false)
+	q.sync([]pullRequest{hpr(1, "h1")})
+	if c.ctx.Err() != nil || status(q, 1) != statusRunning {
+		t.Fatalf("running review cancelled: %v, %q", c.ctx.Err(), status(q, 1))
+	}
+	c.ret <- nil
+	waitStatus(t, q, 1, statusDone)
+	if !saved(q.store, 1) {
+		t.Fatal("result not saved")
+	}
+}
+
+func TestQueueAutoBackOn(t *testing.T) {
+	q, f, now := clockQueue(t, t.TempDir(), 1, 5*time.Minute)
+	reviewed(t, q, f, 0, hpr(1, "h1"))
+	q.setAutoReview(false)
+	prs := []pullRequest{hpr(1, "h2"), hpr(2, "h1")}
+	q.sync(prs)
+	if status(q, 2) != statusOnDemand || !outdated(q, 1) {
+		t.Fatalf("#2 %q, #1 outdated %v", status(q, 2), outdated(q, 1))
+	}
+	q.setAutoReview(true)
+	q.sync(prs) // #1 has not been quiet long enough yet
+	if c := f.next(t); c.pr != key(2) {
+		t.Fatalf("started %s", c.pr)
+	} else {
+		c.ret <- nil
+	}
+	waitStatus(t, q, 2, statusDone)
+	*now = now.Add(5 * time.Minute)
+	q.sync(prs)
+	c := f.next(t)
+	if c.pr != key(1) {
+		t.Fatalf("started %s", c.pr)
+	}
+	c.ret <- nil
+	waitStatus(t, q, 1, statusDone)
+	if outdated(q, 1) {
+		t.Fatal("still outdated after the requeue")
+	}
+}

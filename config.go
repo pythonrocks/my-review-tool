@@ -30,7 +30,8 @@ type config struct {
 	// SkillsDir is the folder of skills the Claude agent may use, an absolute path after parseConfig; "" is off.
 	SkillsDir    string `json:"skills_dir"`
 	skillsDirRaw string // skills_dir as written in the file, for the Settings page
-	ShowDebug    bool   `json:"show_debug"` // the Debug page and the collection of JS errors
+	ShowDebug    bool   `json:"show_debug"`  // the Debug page and the collection of JS errors
+	AutoReview   bool   `json:"auto_review"` // false: PRs are reviewed only when the user clicks Run or Re-run
 	// CollectCommentStats shows the 👍/👎 usefulness marks on the "What to check" rows.
 	CollectCommentStats bool `json:"collect_comment_stats"`
 }
@@ -106,7 +107,7 @@ func loadConfig(path string) (config, error) {
 
 // defaultConfig is the config before the file is applied.
 func defaultConfig() config {
-	cfg := config{Concurrency: 2, QuietPeriod: duration{5 * time.Minute}, AutoReviewMaxAge: "168h"}
+	cfg := config{Concurrency: 2, QuietPeriod: duration{5 * time.Minute}, AutoReviewMaxAge: "168h", AutoReview: true}
 	cfg.Steps.CodeReview = stepConfig{Agent: "claude", Prompt: codeReviewPrompt}
 	cfg.Steps.SecurityReview = stepConfig{Agent: "claude", Prompt: securityReviewPrompt}
 	cfg.Steps.ArchitecturalReview = stepConfig{Agent: "claude", Prompt: architecturalReviewPrompt}
