@@ -649,6 +649,7 @@ type detailsData struct {
 	Review        jobStatus // zero when the queue does not know the PR yet
 	QuietPeriod   time.Duration
 	AutoReview    bool   // auto_review: the outdated alert says the new commits wait for Re-run review when off
+	OwnHeld       bool   // own PR with show_own_prs off: never re-queued automatically, so the alert says Re-run review
 	View          string // "list", "diff" or "conversations"
 	TabOpen       int    // the unresolved GitHub threads, for the Conversations tab's pill
 	Conversations conversationsView
@@ -1522,7 +1523,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		confirm := confirmReasons(pr, st, known)
 		snap := p.snapshot()
 		login := snap.Login
-		d := detailsData{PR: pr, Login: login, Review: st, QuietPeriod: q.quietPeriod, AutoReview: ch.get().AutoReview, View: "list", Items: items, Comments: comments, Resolved: resolvedRows(st, pend), Rev: pend.Rev, PostedHash: postedHash(drafts, pend), OwnPR: ownPR(pr),
+		d := detailsData{PR: pr, Login: login, Review: st, QuietPeriod: q.quietPeriod, AutoReview: ch.get().AutoReview, OwnHeld: !ch.get().ShowOwnPRs && ownPR(pr), View: "list", Items: items, Comments: comments, Resolved: resolvedRows(st, pend), Rev: pend.Rev, PostedHash: postedHash(drafts, pend), OwnPR: ownPR(pr),
 			Back: "/", Submitted: submittedLine(r.URL.Query()), ConfirmLines: confirm, ApproveExpect: approveHash(confirm), Results: resultID(st)}
 		if s, ok := stacks(snap.PRs)[prKey(pr)]; ok {
 			review := q.statuses()
@@ -1790,7 +1791,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			b.Text = fmt.Sprintf("PR updated to %s; click Run review to review it.", shortSHA(pr.HeadSHA))
 		case qv.Get("head") != pr.HeadSHA && st.Status == statusSkipped:
 			b.Text = fmt.Sprintf("PR updated to %s; not reviewed (skipped by rule skip[%d]).", shortSHA(pr.HeadSHA), st.SkipRule)
-		case qv.Get("head") != pr.HeadSHA && (pr.Draft || !ch.get().AutoReview):
+		case qv.Get("head") != pr.HeadSHA && (pr.Draft || !ch.get().AutoReview || !ch.get().ShowOwnPRs && ownPR(pr)):
 			b.Text = fmt.Sprintf("PR updated to %s; Re-run to review it.", shortSHA(pr.HeadSHA))
 		case qv.Get("head") != pr.HeadSHA:
 			b.Text = fmt.Sprintf("PR updated to %s; review queued.", shortSHA(pr.HeadSHA))
