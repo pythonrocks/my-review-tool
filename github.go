@@ -25,6 +25,8 @@ const (
 type pullRequest struct {
 	Repo, Title, URL, Author, HeadSHA  string
 	BaseSHA                            string   // the base branch commit; empty when gh does not report it
+	BaseRef, HeadRef                   string   // the base and head branch names, for stack detection
+	CrossRepo                          bool     // the head branch is in a fork, so no PR of this repository can stack on it
 	Labels                             []string // label names
 	Number                             int
 	Draft, Requested                   bool
@@ -50,7 +52,7 @@ type globalError string
 
 func (e globalError) Error() string { return string(e) }
 
-// parsePRs decodes `gh pr list --json number,title,url,author,createdAt,isDraft,headRefOid,baseRefOid,labels,reviews,additions,deletions,changedFiles` output.
+// parsePRs decodes `gh pr list --json number,title,url,author,createdAt,isDraft,headRefOid,baseRefOid,baseRefName,headRefName,isCrossRepository,labels,reviews,additions,deletions,changedFiles` output.
 // gh reports bot authors with an "app/" prefix, e.g. "app/dependabot", not "dependabot[bot]".
 func parsePRs(repo string, data []byte) ([]pullRequest, error) {
 	var raw []struct {
@@ -62,6 +64,8 @@ func parsePRs(repo string, data []byte) ([]pullRequest, error) {
 		IsDraft                            bool
 		HeadRefOid                         string
 		BaseRefOid                         string
+		BaseRefName, HeadRefName           string
+		IsCrossRepository                  bool
 		Labels                             []struct{ Name string }
 		Additions, Deletions, ChangedFiles *int
 		Reviews                            []struct {
@@ -88,6 +92,7 @@ func parsePRs(repo string, data []byte) ([]pullRequest, error) {
 			reviews = append(reviews, review{Login: rv.Author.Login, State: rv.State, Commit: rv.Commit.Oid})
 		}
 		prs = append(prs, pullRequest{Repo: repo, Title: r.Title, URL: r.URL, Author: author, Labels: labels, Number: r.Number, Draft: r.IsDraft, Created: r.CreatedAt, HeadSHA: r.HeadRefOid, BaseSHA: r.BaseRefOid,
+			BaseRef: r.BaseRefName, HeadRef: r.HeadRefName, CrossRepo: r.IsCrossRepository,
 			Reviews: reviewsOf(reviews, r.HeadRefOid)})
 		if p := &prs[len(prs)-1]; r.Additions != nil && r.Deletions != nil {
 			p.Additions, p.Deletions, p.HasSize = *r.Additions, *r.Deletions, true
@@ -200,7 +205,7 @@ func prListArgs(repo string) []string {
 	// shortcut: gh does not page nested reviews, so only the oldest 100 reviews of a PR count toward Reviews;
 	// switch to a paged `gh api graphql` query if a watched PR gets more. latestReviews is not used: gh omits its commit.
 	return []string{"pr", "list", "--repo", "github.com/" + repo, "--state", "open",
-		"--limit", "10000", "--json", "number,title,url,author,createdAt,isDraft,headRefOid,baseRefOid,labels,reviews,additions,deletions,changedFiles"}
+		"--limit", "10000", "--json", "number,title,url,author,createdAt,isDraft,headRefOid,baseRefOid,baseRefName,headRefName,isCrossRepository,labels,reviews,additions,deletions,changedFiles"}
 }
 
 // ghFetch lists the open pull requests of repo (owner/name) with the gh CLI and flags those requesting the user's review.
@@ -217,7 +222,7 @@ func ghFetch(ctx context.Context, repo string) ([]pullRequest, error) {
 	// shortcut: GitHub search returns at most 1000 results per query and its index can lag by about a minute,
 	// switch to reviewRequests plus team membership if a reviewer ever has more requests or needs instant updates.
 	out, err = runGh(ctx, "pr", "list", "--repo", "github.com/"+repo, "--state", "open",
-		"--search", "review-requested:@me", "--limit", "10000", "--json", "number")
+		"--search", "review-requested:@me", "--limit", "10000", "--json", "number,baseRefName,headRefName")
 	if err != nil {
 		return nil, err
 	}

@@ -98,10 +98,18 @@ type rowData struct {
 	PR           pullRequest
 	St           jobStatus // zero for a PR the queue does not know yet
 	Login, Query string
+	Stack        stackInfo // zero when the PR is not in a stack
+	After        int       // the parent PR's number while it has no done review: "review after #After"
 }
 
 func newRow(pr pullRequest, d indexData) rowData {
-	return rowData{PR: pr, St: d.Review[prKey(pr)], Login: d.Poll.Login, Query: d.Query}
+	r := rowData{PR: pr, St: d.Review[prKey(pr)], Login: d.Poll.Login, Query: d.Query, Stack: d.Stacks[prKey(pr)]}
+	if r.Stack.Pos > 1 {
+		if parent := r.Stack.Members[r.Stack.Pos-2]; rankedAs(d.Review[prKey(parent)]).Status != statusDone {
+			r.After = parent.Number
+		}
+	}
+	return r
 }
 
 var (
@@ -664,11 +672,19 @@ type detailsData struct {
 	ApproveExpect string
 	Approved      bool
 	ApprovedError string
-	Diff          diffView // the diff view
-	ThreadsError  string   // the GitHub discussions could not be loaded
-	ThreadsHead   string   // set when there are discussions but they are of another commit than the reviewed one
-	Results       string   // resultID of Review, sent back by every htmx request (stale-page guard)
-	Chat          chatView // the chat panel
+	Diff          diffView      // the diff view
+	ThreadsError  string        // the GitHub discussions could not be loaded
+	ThreadsHead   string        // set when there are discussions but they are of another commit than the reviewed one
+	Results       string        // resultID of Review, sent back by every htmx request (stale-page guard)
+	Chat          chatView      // the chat panel
+	Stack         []stackMember // the PR's stack, bottom first; empty when it is not in one
+}
+
+// stackMember is one row of the details page's Stack panel.
+type stackMember struct {
+	PR      pullRequest
+	Review  jobStatus
+	Current bool
 }
 
 // eventNames are the review events POST …/review accepts, as the success line names them.
@@ -1117,6 +1133,7 @@ type indexData struct {
 	Chips        []filterChip         // Filter.chips()
 	AnyRequested bool                 // some Poll.PRs request my review, so an empty mine=1 list is due to other filters
 	Review       map[string]jobStatus // by prKey; missing for PRs the queue does not know yet
+	Stacks       map[string]stackInfo // by prKey; stacks(Poll.PRs)
 	PollEvery    int                  // seconds between list refreshes: 2 while a repository is pending, 10 while loading or a visible row is queued or running, else 60
 	Pending      map[string]bool      // configured repositories not fetched yet and without an error (none while a global error shows)
 	OOB          bool                 // the "poll" template renders the poller as an htmx out-of-band swap
@@ -1506,9 +1523,16 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		st, known, pend, items, comments, drafts := reviewState(pr)
 		reasons := approveReasons(pr, st, known)
 		confirm := confirmReasons(pr, st, known)
-		login := p.snapshot().Login
+		snap := p.snapshot()
+		login := snap.Login
 		d := detailsData{PR: pr, Login: login, Review: st, QuietPeriod: q.quietPeriod, AutoReview: ch.get().AutoReview, View: "list", Items: items, Comments: comments, Resolved: resolvedRows(st, pend), Rev: pend.Rev, PostedHash: postedHash(drafts, pend), OwnPR: ownPR(pr),
 			Back: "/", Submitted: submittedLine(r.URL.Query()), ConfirmLines: confirm, ApproveExpect: approveHash(confirm), Results: resultID(st)}
+		if s, ok := stacks(snap.PRs)[prKey(pr)]; ok {
+			review := q.statuses()
+			for i, m := range s.Members {
+				d.Stack = append(d.Stack, stackMember{PR: m, Review: review[prKey(m)], Current: i == s.Pos-1})
+			}
+		}
 		lastQueryMu.Lock()
 		if lastQuery != "" {
 			d.Back = "/?" + lastQuery
@@ -1596,8 +1620,10 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		}
 		review := q.statuses()
 		slices.SortFunc(snap.PRs, compareRows(review)) // snapshot returns a fresh slice
+		stk := stacks(snap.PRs)
+		snap.PRs = groupStacks(snap.PRs, stk) // before filtering, so a hidden member leaves a gap in k/n
 		f := parseFilter(r.URL.Query())
-		d := indexData{Repositories: ch.get().Repositories, ShowDebug: ch.get().ShowDebug, Poll: snap, Filter: f, Query: f.query(), Chips: f.chips(), Review: review,
+		d := indexData{Repositories: ch.get().Repositories, ShowDebug: ch.get().ShowDebug, Poll: snap, Filter: f, Query: f.query(), Chips: f.chips(), Review: review, Stacks: stk,
 			Orgs:    choices(snap.PRs, func(pr pullRequest) string { o, _, _ := strings.Cut(pr.Repo, "/"); return o }, f.Org),
 			Repos:   choices(snap.PRs, func(pr pullRequest) string { return pr.Repo }, f.Repo),
 			Authors: choices(snap.PRs, func(pr pullRequest) string { return pr.Author }, f.Author)}
@@ -2689,7 +2715,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 				return
 			}
 			// the query is re-encoded from parsed fields, never the raw client string; 10 s while the row is queued or running
-			d := indexData{Poll: snap, Query: f.query(), Review: q.statuses(), PollEvery: 10, OOB: true}
+			d := indexData{Poll: snap, Query: f.query(), Review: q.statuses(), Stacks: stacks(snap.PRs), PollEvery: 10, OOB: true}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			indexTmpl.ExecuteTemplate(w, "row", newRow(snap.PRs[i], d))
 			indexTmpl.ExecuteTemplate(w, "poll", d)
