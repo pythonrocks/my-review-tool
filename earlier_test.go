@@ -22,7 +22,7 @@ func TestEarlierResolvedByReconciliation(t *testing.T) {
 		return stepResult{Groups: []mergeGroup{}, Unchanged: idsExcept(items), Earlier: []earlierMatch{{"e1", []string{b}}, {"e0", []string{}}}}, nil
 	}}
 	p := pullRequest{Repo: "o/r", Number: 1, HeadSHA: "bbbbbbb"}
-	st := runWorkflow(context.Background(), p, reconWorkflow(t, "", code, nil, nil, rf), earlierAB)
+	st := runWorkflow(context.Background(), p, reconWorkflow(t, "", code, nil, nil, rf), earlierAB, stackInfo{})
 	if st.Status != statusDone || rf.calls != 1 || st.ReconciliationNote != "" || !reflect.DeepEqual(st.Resolved, earlierAB[:1]) {
 		t.Fatalf("result %+v, calls %d", st, rf.calls)
 	}
@@ -33,7 +33,7 @@ func TestEarlierResolvedByReconciliation(t *testing.T) {
 	}
 	// The risk decision is the same without earlier items, which leave the input as before.
 	rf2 := &reconFake{}
-	base := runWorkflow(context.Background(), p, reconWorkflow(t, "", code, nil, nil, rf2), nil)
+	base := runWorkflow(context.Background(), p, reconWorkflow(t, "", code, nil, nil, rf2), nil, stackInfo{})
 	if !reflect.DeepEqual(base.riskDecision, st.riskDecision) || rf2.calls != 0 || base.Resolved != nil {
 		t.Errorf("decision %+v, without earlier %+v (calls %d)", st.riskDecision, base.riskDecision, rf2.calls)
 	}
@@ -50,11 +50,11 @@ func TestEarlierResolvedByReconciliation(t *testing.T) {
 func TestEarlierNoCurrentItems(t *testing.T) {
 	rf := &reconFake{}
 	w := reconWorkflow(t, "", nil, nil, nil, rf)
-	if st := runWorkflow(context.Background(), pr(1), w, earlierAB); rf.calls != 0 || !reflect.DeepEqual(st.Resolved, earlierAB) || len(st.Metrics.Steps) != 4 {
+	if st := runWorkflow(context.Background(), pr(1), w, earlierAB, stackInfo{}); rf.calls != 0 || !reflect.DeepEqual(st.Resolved, earlierAB) || len(st.Metrics.Steps) != 4 {
 		t.Errorf("result %+v, calls %d", st, rf.calls)
 	}
 	w.reconciliation = nil
-	if st := runWorkflow(context.Background(), pr(1), w, earlierAB); !reflect.DeepEqual(st.Resolved, earlierAB) {
+	if st := runWorkflow(context.Background(), pr(1), w, earlierAB, stackInfo{}); !reflect.DeepEqual(st.Resolved, earlierAB) {
 		t.Errorf("without reconciliation: %+v", st.Resolved)
 	}
 }
@@ -62,7 +62,7 @@ func TestEarlierNoCurrentItems(t *testing.T) {
 func TestEarlierNothingResolvedWithoutReconciliation(t *testing.T) {
 	w := reconWorkflow(t, "", []finding{{Severity: "Low", File: "c.go", Description: "x"}}, nil, nil, &reconFake{})
 	w.reconciliation = nil
-	if st := runWorkflow(context.Background(), pr(1), w, earlierAB); st.Resolved != nil || st.ReconciliationNote != "" {
+	if st := runWorkflow(context.Background(), pr(1), w, earlierAB, stackInfo{}); st.Resolved != nil || st.ReconciliationNote != "" {
 		t.Errorf("result %+v", st)
 	}
 }
@@ -86,7 +86,7 @@ func TestEarlierRejectedOrFailed(t *testing.T) {
 			rf := &reconFake{out: func(items []reconciliationItem) (stepResult, error) {
 				return stepResult{Groups: []mergeGroup{}, Unchanged: idsExcept(items), Earlier: tc.earlier}, tc.err
 			}}
-			st := runWorkflow(context.Background(), pr(1), reconWorkflow(t, "", code, nil, nil, rf), earlierAB)
+			st := runWorkflow(context.Background(), pr(1), reconWorkflow(t, "", code, nil, nil, rf), earlierAB, stackInfo{})
 			if rf.calls != 1 || st.Status != statusDone || st.Resolved != nil || st.Groups != nil ||
 				!strings.HasPrefix(st.ReconciliationNote, "Merging related items and comparing with the earlier review failed: ") ||
 				!strings.Contains(st.ReconciliationNote, tc.want) || !strings.HasSuffix(st.ReconciliationNote, ". All items are shown; none are marked resolved.") {

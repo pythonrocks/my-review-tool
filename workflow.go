@@ -97,7 +97,7 @@ func agentStep(run agentRunner, pick func(effectivePolicy) stepConfig, name, ski
 		if docs {
 			desc += "\n\n" + strings.TrimRight(ws.BaseDocs, "\n")
 		}
-		res, err := run(ctx, sc.Agent, agentInput(sc.Prompt, pr, pr.HeadSHA, desc, ws.Diff), ws.Dir, ws.Tmp, name, nil, skillsDir, sc.Model, watchSkills)
+		res, err := run(ctx, sc.Agent, agentInput(sc.Prompt, pr, pr.HeadSHA, desc, ws.Stack, ws.Diff), ws.Dir, ws.Tmp, name, nil, skillsDir, sc.Model, watchSkills)
 		logSkills(pr, name, res)
 		return withStepConfig(res, sc), err
 	}
@@ -121,14 +121,14 @@ func newWorkflow(cfg config, fetch func(ctx context.Context, repo string) (*poli
 	}
 	risk := func(ctx context.Context, pr pullRequest, ws workspace, findings []taggedFinding) (stepResult, error) {
 		sc := ws.Policy.RiskAssessment
-		input := riskInput(sc.Prompt, pr, pr.HeadSHA, ws.Description, ws.Diff, ws.Policy.Areas, findings)
+		input := riskInput(sc.Prompt, pr, pr.HeadSHA, ws.Description, ws.Stack, ws.Diff, ws.Policy.Areas, findings)
 		res, err := run(ctx, sc.Agent, input, ws.Dir, ws.Tmp, "risk-assessment", areaNames(ws.Policy.Areas), cfg.SkillsDir, sc.Model, cfg.ShowDebug)
 		logSkills(pr, "risk-assessment", res)
 		return withStepConfig(res, sc), err
 	}
 	recon := func(ctx context.Context, pr pullRequest, ws workspace, items []reconciliationItem, earlier []earlierItem) (stepResult, error) {
 		sc := ws.Policy.Reconciliation
-		input := reconciliationInput(sc.Prompt, pr, pr.HeadSHA, ws.Description, ws.Diff, items, earlier)
+		input := reconciliationInput(sc.Prompt, pr, pr.HeadSHA, ws.Description, ws.Stack, ws.Diff, items, earlier)
 		res, err := run(ctx, sc.Agent, input, ws.Dir, ws.Tmp, "reconciliation", nil, cfg.SkillsDir, sc.Model, cfg.ShowDebug)
 		logSkills(pr, "reconciliation", res)
 		if err == nil {
@@ -196,7 +196,8 @@ func runStep(ctx context.Context, name string, s step, pr pullRequest, ws worksp
 // parallel on it, then risk assessment with their findings if all three succeeded. It returns a failed status with the first
 // failing step and its reason, or a done status with the findings, the code review's summary, the
 // risk decision and the items of earlier, an earlier review's, that it no longer finds. The workspace is removed before it returns.
-func runWorkflow(ctx context.Context, pr pullRequest, w workflow, earlier []earlierItem) jobStatus {
+// stack is pr's place in a stack, zero when it is not in one: the steps then get the `## Stack` block and the lower PRs' diffs.
+func runWorkflow(ctx context.Context, pr pullRequest, w workflow, earlier []earlierItem, stack stackInfo) jobStatus {
 	m := &reviewMetrics{StartedAt: time.Now().UTC(), Steps: []stepMetrics{}}
 	fail := func(step, reason string) jobStatus {
 		m.FinishedAt = time.Now().UTC()
@@ -217,7 +218,11 @@ func runWorkflow(ctx context.Context, pr pullRequest, w workflow, earlier []earl
 	defer os.RemoveAll(tmp)
 	var ws workspace
 	if reason, failed := runTimed(ctx, w.stepTimeout, func(ctx context.Context) (err error) {
-		ws, err = w.prepare(ctx, pr, tmp)
+		if ws, err = w.prepare(ctx, pr, tmp); err != nil {
+			return err
+		}
+		ws.LowerDiffs, err = lowerDiffs(ctx, stack, tmp, ghDiff)
+		ws.Stack = stackBlock(stack, tmp, ws.LowerDiffs)
 		return err
 	}); failed {
 		return fail("prepare", reason)
@@ -586,8 +591,13 @@ func (q *reviewQueue) dispatch() {
 		pr, wf := j.pr, q.wf // sync replaces j.pr and setWorkflow q.wf under the lock; a running job keeps its workflow
 		runID, queuedAt, attempt := rand.Text(), j.queuedAt.UTC(), j.attempt
 		earlier := q.store.loadEarlier(pr, pr.HeadSHA)
+		open := make([]pullRequest, 0, len(q.jobs))
+		for _, oj := range q.jobs {
+			open = append(open, oj.pr)
+		}
+		stack := stacks(open)[key]
 		go func() {
-			st := runWorkflow(ctx, pr, wf, earlier)
+			st := runWorkflow(ctx, pr, wf, earlier, stack)
 			cancel()
 			st.Metrics.RunID, st.Metrics.QueuedAt, st.Metrics.Attempt = runID, queuedAt, attempt
 			outcome := statusCancelled
