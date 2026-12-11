@@ -268,6 +268,11 @@ func runWorkflow(ctx context.Context, pr pullRequest, w workflow, earlier []earl
 	if failedStep != "" {
 		return fail(failedStep, reason)
 	}
+	// Points in code a lower stack PR added belong to that PR's review: not counted, shown or posted here.
+	findings, omitted := dropLower(findings, stack, ws.Diff, ws.LowerDiffs)
+	if omitted != "" {
+		summary = strings.TrimRight(summary, "\n") + "\n\n" + omitted
+	}
 	risk := func(ctx context.Context, pr pullRequest, ws workspace) (stepResult, error) {
 		return w.riskAssessment(ctx, pr, ws, findings)
 	}

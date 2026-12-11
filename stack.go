@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -194,4 +195,119 @@ func stackBlock(s stackInfo, tmp string, diffs map[int]string) string {
 		}
 	}
 	return b.String()
+}
+
+// unifiedDiff parses a unified diff (gh pr diff) into a prDiff, with each file's hunks from parsePatch. A deleted file
+// is left out; a file whose hunks do not parse (a diff cut mid-hunk, a binary file) has none. Truncated means the diff
+// was cut at maxDiff, so a file missing from it is unknown.
+func unifiedDiff(s string) prDiff {
+	d := prDiff{Truncated: strings.Contains(s, "\n"+diffCutMarker+"\n")}
+	for _, sec := range strings.Split("\n"+s, "\ndiff --git ")[1:] {
+		head, patch, _ := strings.Cut(sec, "\n@@")
+		var name string
+		for _, l := range strings.Split(head, "\n") {
+			if n, ok := strings.CutPrefix(l, "+++ "); ok {
+				n = strings.TrimSuffix(n, "\t")
+				if u, err := strconv.Unquote(n); err == nil {
+					n = u
+				}
+				name, _ = strings.CutPrefix(n, "b/")
+			}
+		}
+		if name == "" || name == "/dev/null" {
+			continue
+		}
+		f := diffFile{prFile: prFile{Filename: name}}
+		f.Hunks, _ = parsePatch("@@" + strings.TrimSuffix(patch, "\n"+diffCutMarker+"\n"))
+		d.Files = append(d.Files, f)
+	}
+	return d
+}
+
+// baseLine maps new-side line n of f to its old-side line; 0 when this diff added the line.
+func baseLine(f diffFile, n int) int {
+	shift := 0
+	for _, h := range f.Hunks {
+		if n < h.newFirst() {
+			break
+		}
+		if n <= h.newEnd() {
+			for _, l := range h.Lines {
+				if l.New == n {
+					return l.Old // 0 for an added line
+				}
+			}
+		}
+		shift += h.NewCount - h.OldCount
+	}
+	return n - shift
+}
+
+// lowerOwner is the number of the lower member of s whose diff added file:line, a line outside own, this PR's diff;
+// 0 when none did or it cannot be told. The line is followed down the stack, through each lower diff to its base.
+// A lower diff that is missing, or cut before the file, or whose file has no parsed hunks, stops the search (fail open).
+// shortcut: a file renamed in a lower PR is not followed to its old name, follow PreviousFilename if that misses repeats.
+func lowerOwner(own prDiff, lower map[int]prDiff, s stackInfo, file string, line int) int {
+	if s.Pos < 2 || line < 1 || !outsideDiff(own, file, line) {
+		return 0
+	}
+	n := line
+	if i := slices.IndexFunc(own.Files, func(f diffFile) bool { return f.Filename == file }); i >= 0 {
+		n = baseLine(own.Files[i], n)
+	}
+	for k := s.Pos - 2; k >= 0; k-- {
+		d, ok := lower[s.Members[k].Number]
+		if !ok {
+			return 0
+		}
+		i := slices.IndexFunc(d.Files, func(f diffFile) bool { return f.Filename == file })
+		if i < 0 {
+			if d.Truncated {
+				return 0
+			}
+			continue
+		}
+		if len(d.Files[i].Hunks) == 0 {
+			return 0
+		}
+		if n = baseLine(d.Files[i], n); n == 0 {
+			return s.Members[k].Number
+		}
+	}
+	return 0
+}
+
+// dropLower drops the findings in code a lower member of s added (lowerOwner), given this PR's diff and the lower
+// diffs by PR number, and returns the kept findings and the summary line for the dropped ones ("" when none).
+func dropLower(findings []taggedFinding, s stackInfo, diff string, lowerDiffs map[int]string) ([]taggedFinding, string) {
+	if s.Pos < 2 {
+		return findings, ""
+	}
+	own := unifiedDiff(diff)
+	lower := map[int]prDiff{}
+	for n, d := range lowerDiffs {
+		lower[n] = unifiedDiff(d)
+	}
+	var kept []taggedFinding
+	var owners []int
+	dropped := 0
+	for _, f := range findings {
+		if o := lowerOwner(own, lower, s, f.File, f.Line); o != 0 {
+			dropped++
+			if !slices.Contains(owners, o) {
+				owners = append(owners, o)
+			}
+			continue
+		}
+		kept = append(kept, f)
+	}
+	if dropped == 0 {
+		return findings, ""
+	}
+	slices.Sort(owners)
+	refs := make([]string, len(owners))
+	for i, o := range owners {
+		refs[i] = fmt.Sprintf("#%d", o)
+	}
+	return kept, fmt.Sprintf("%s in code from lower PRs (%s) omitted", plural(dropped, "point"), strings.Join(refs, ", "))
 }
