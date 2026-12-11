@@ -66,9 +66,14 @@ func aboveThreshold(findings []taggedFinding, threshold string) []taggedFinding 
 func approveReasons(pr pullRequest, st jobStatus, known bool) []string {
 	var lines []string
 	done := known && st.Status == statusDone
-	if known && (st.Status == statusDone || st.Status == statusFailed) && st.HeadSHA != pr.HeadSHA {
+	switch {
+	case !known || st.Status != statusDone && st.Status != statusFailed:
+	case st.HeadSHA != pr.HeadSHA:
 		lines = append(lines, fmt.Sprintf("The results are outdated: they are for commit %s, the pull request is now at %s.",
 			shortSHA(st.HeadSHA), shortSHA(pr.HeadSHA)))
+	case st.Outdated:
+		lines = append(lines, fmt.Sprintf("The results are outdated: the base moved from %s to %s since the review.",
+			shortSHA(st.BaseSHA), shortSHA(pr.BaseSHA)))
 	}
 	switch {
 	case !known:

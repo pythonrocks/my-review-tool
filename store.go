@@ -28,9 +28,13 @@ type savedFinding struct {
 }
 
 type savedResult struct {
-	Repo           string            `json:"repo"`
-	Number         int               `json:"number"`
-	HeadSHA        string            `json:"head_sha"`
+	Repo    string `json:"repo"`
+	Number  int    `json:"number"`
+	HeadSHA string `json:"head_sha"`
+	// The base the run reviewed against; absent in files saved before they existed.
+	BaseSHA        string            `json:"base_sha,omitempty"`
+	BaseRef        string            `json:"base_ref,omitempty"`
+	BasePR         int               `json:"base_pr,omitempty"`
 	Status         string            `json:"status"`
 	FailedStep     string            `json:"failed_step"`
 	Reason         string            `json:"reason"`
@@ -107,7 +111,7 @@ func (s resultStore) file(key string) string {
 
 // save writes the result atomically; errors are logged, never returned.
 func (s resultStore) save(pr pullRequest, st jobStatus) {
-	r := savedResult{Repo: pr.Repo, Number: pr.Number, HeadSHA: st.HeadSHA, Status: st.Status,
+	r := savedResult{Repo: pr.Repo, Number: pr.Number, HeadSHA: st.HeadSHA, BaseSHA: st.BaseSHA, BaseRef: st.BaseRef, BasePR: st.BasePR, Status: st.Status,
 		FailedStep: st.FailedStep, Reason: st.Reason, Summary: st.Summary, Findings: []savedFinding{},
 		Risk: st.Risk, Recommendation: st.Recommendation, Rationale: append([]string{}, st.Rationale...),
 		Points: append([]pointOfInterest{}, st.Points...), FinishedAt: time.Now().UTC().Format(time.RFC3339),
@@ -180,7 +184,8 @@ func (s resultStore) load(pr pullRequest) (jobStatus, bool) {
 	if r.Status == statusDone && r.Threshold == "" {
 		return jobStatus{}, false // saved before repository policies existed: review again
 	}
-	st := jobStatus{Status: r.Status, FailedStep: r.FailedStep, Reason: r.Reason, Summary: r.Summary, HeadSHA: r.HeadSHA, Metrics: r.Metrics}
+	st := jobStatus{Status: r.Status, FailedStep: r.FailedStep, Reason: r.Reason, Summary: r.Summary, HeadSHA: r.HeadSHA,
+		BaseSHA: r.BaseSHA, BaseRef: r.BaseRef, BasePR: r.BasePR, Metrics: r.Metrics}
 	if r.Status == statusDone {
 		st.riskDecision = riskDecision{Recommendation: r.Recommendation, Risk: r.Risk, Rationale: r.Rationale, Points: r.Points}
 		st.Threshold, st.ThresholdSource, st.SensitiveAreas, st.AreasSource = r.Threshold, r.ThresholdSource, r.SensitiveAreas, r.SensitiveAreasSource

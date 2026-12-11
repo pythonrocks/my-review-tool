@@ -33,8 +33,9 @@
 {{end}}</div>
 </div>
 <div id="update-slot" role="status" hx-get="/pr/{{.PR.Repo}}/{{.PR.Number}}/status?results={{.Results}}&amp;head={{.PR.HeadSHA}}&amp;reviewed={{reviewed .Review}}&amp;view={{.View}}" hx-trigger="every 15s" hx-swap="innerHTML"></div>
-{{if .Review.Outdated}}<p class="alert alert-warning"><span>These results are for commit <code class="sha">{{short .Review.HeadSHA}}</code>; the pull request is now at <code class="sha">{{short .PR.HeadSHA}}</code>. {{if .PR.Draft}}Draft: click Re-run review to review the new commits.{{else if not .AutoReview}}Automatic reviews are off: click Re-run review to review the new commits.{{else}}A new review is queued {{.QuietPeriod}} after the last push.{{end}}</span></p>
-{{end}}{{with .Submitted}}<p class="alert alert-success" role="status"><span>{{.}}</span></p>
+{{with .Review.RebaseHint}}<p class="alert alert-warning" id="rebase-hint"><span>{{.}}. Its diff includes the merged pull request's changes until it is rebased, so it is not reviewed again automatically until new commits arrive.</span></p>
+{{else}}{{if .Review.Outdated}}<p class="alert alert-warning"><span>{{if eq .Review.HeadSHA .PR.HeadSHA}}These results are for base <code class="sha">{{short .Review.BaseSHA}}</code>; a lower pull request in the stack changed and the base is now at <code class="sha">{{short .PR.BaseSHA}}</code>.{{else}}These results are for commit <code class="sha">{{short .Review.HeadSHA}}</code>; the pull request is now at <code class="sha">{{short .PR.HeadSHA}}</code>.{{end}} {{if .PR.Draft}}Draft: click Re-run review to review the new commits.{{else if not .AutoReview}}Automatic reviews are off: click Re-run review to review the new commits.{{else}}A new review is queued {{.QuietPeriod}} after the last push.{{end}}</span></p>
+{{end}}{{end}}{{with .Submitted}}<p class="alert alert-success" role="status"><span>{{.}}</span></p>
 {{end}}<div class="decision-bar{{if .Compact}} compact{{end}}">
 <div class="verdict">
 {{if eq .Review.Status "done"}}{{with .Review.Recommendation}}<span class="rec {{recClass .}}">{{recLabel .}}</span>

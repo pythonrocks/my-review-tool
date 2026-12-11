@@ -201,7 +201,7 @@ func runWorkflow(ctx context.Context, pr pullRequest, w workflow, earlier []earl
 	m := &reviewMetrics{StartedAt: time.Now().UTC(), Steps: []stepMetrics{}}
 	fail := func(step, reason string) jobStatus {
 		m.FinishedAt = time.Now().UTC()
-		return jobStatus{Status: statusFailed, FailedStep: step, Reason: reason, HeadSHA: pr.HeadSHA, Metrics: m}
+		return jobStatus{Status: statusFailed, FailedStep: step, Reason: reason, HeadSHA: pr.HeadSHA, BaseSHA: pr.BaseSHA, BaseRef: pr.BaseRef, Metrics: m}
 	}
 	// Fetched fresh for every run and kept only for it: a running review keeps the policy it started with.
 	var pol effectivePolicy
@@ -279,7 +279,7 @@ func runWorkflow(ctx context.Context, pr pullRequest, w workflow, earlier []earl
 	// Go path matches go first, so an area with paths is touched even if the agent misses it.
 	areas := append(pathMatches(pol.Areas, changedFiles(ws.Diff)), res.Areas...)
 	names := areaNames(pol.Areas)
-	st := jobStatus{Status: statusDone, Summary: summary, Findings: findings, HeadSHA: pr.HeadSHA, Metrics: m,
+	st := jobStatus{Status: statusDone, Summary: summary, Findings: findings, HeadSHA: pr.HeadSHA, BaseSHA: pr.BaseSHA, BaseRef: pr.BaseRef, Metrics: m,
 		Threshold: pol.Threshold, ThresholdSource: pol.ThresholdSource, SensitiveAreas: names, AreasSource: pol.AreasSource,
 		riskDecision: decideRisk(findings, areas, res.Points, pol.Threshold, names)}
 	// Reconciliation runs after the decision and never changes it; its failure leaves the items unmerged and
@@ -314,6 +314,10 @@ type jobStatus struct {
 	Summary                    string          // the code review's overview of a done workflow
 	Findings                   []taggedFinding // of a done workflow
 	HeadSHA                    string          // the commit the workflow reviews or reviewed
+	// The base commit and branch a done or failed workflow reviewed against, and the number of the open PR whose head
+	// was that branch (0: none); all empty in results saved before they existed, which counts as unknown, never as changed.
+	BaseSHA, BaseRef string
+	BasePR           int
 	// The policy a done workflow applied; sources are policySourceRepo or policySourceDefault.
 	Threshold, ThresholdSource string
 	SensitiveAreas             []string // names
@@ -326,6 +330,9 @@ type jobStatus struct {
 	Resolved []earlierItem
 	// Outdated is set by the queue: a done or failed result for an older commit than the PR's current head.
 	Outdated bool
+	// Retargeted is set by the queue: the PR's base branch changed since the result, with the same head, and the old base
+	// branch is no longer an open PR's head (the parent merged). The PR needs a rebase, so it is not requeued automatically.
+	Retargeted bool
 	// last is set by enqueue: the status, recommendation and risk of the PR's last finished (done or failed) result,
 	// so a queued or running PR keeps its dashboard place. Unexported, so it is never saved.
 	last     *jobStatus
@@ -364,7 +371,8 @@ type reviewQueue struct {
 	jobs       map[string]*job // by prKey
 	fifo       []string        // keys of queued jobs
 	running    int
-	autoReview bool // false: PRs with no saved result are on demand and outdated results are not requeued
+	parents    map[string]int // by prKey: the number of a stacked PR's parent in the last sync
+	autoReview bool           // false: PRs with no saved result are on demand and outdated results are not requeued
 }
 
 // shortcut: file I/O under the queue lock; files are small and local, move it out if it shows up in latency.
@@ -390,6 +398,17 @@ func (q *reviewQueue) sync(prs []pullRequest) {
 	defer q.mu.Unlock()
 	now := q.now()
 	open := make(map[string]bool, len(prs))
+	stk := stacks(prs)
+	q.parents = map[string]int{}
+	heads := map[[2]string]bool{} // repo and head branch of each open PR
+	for _, pr := range prs {
+		if !pr.CrossRepo {
+			heads[[2]string{pr.Repo, pr.HeadRef}] = true
+		}
+		if s, ok := stk[prKey(pr)]; ok && s.Pos > 1 {
+			q.parents[prKey(pr)] = s.Members[s.Pos-2].Number
+		}
+	}
 	for _, pr := range prs {
 		k := prKey(pr)
 		open[k] = true
@@ -405,6 +424,8 @@ func (q *reviewQueue) sync(prs []pullRequest) {
 			q.jobs[k] = &job{pr: pr, jobStatus: jobStatus{Status: statusSkipped, Reason: reason, SkipRule: rule}, seenAt: now}
 			continue
 		}
+		// only a PR with a parent in the stack follows its base; the bottom PR's base is the default branch
+		stacked := q.parents[k] > 0
 		switch {
 		case j == nil || j.Status == statusSkipped || j.Status == statusOnDemand:
 			if st, ok := q.store.load(pr); ok {
@@ -428,11 +449,20 @@ func (q *reviewQueue) sync(prs []pullRequest) {
 				j.cancel()
 				q.enqueue(k, pr)
 			}
+		case stacked && pr.BaseSHA != j.pr.BaseSHA && j.Status == statusRunning: // a lower PR changed: review the new base
+			j.seenAt = now
+			j.cancel()
+			q.enqueue(k, pr)
 		}
 		j = q.jobs[k]
+		if stacked && pr.BaseSHA != j.pr.BaseSHA {
+			j.seenAt = now // a moved base waits out the quiet period like a push
+		}
 		j.pr = pr
-		j.Outdated = (j.Status == statusDone || j.Status == statusFailed) && pr.HeadSHA != "" && j.HeadSHA != pr.HeadSHA
-		if j.Outdated && !pr.Draft && q.autoReview && now.Sub(j.seenAt) >= q.quietPeriod {
+		j.Outdated = isOutdated(j.jobStatus, pr, stacked)
+		j.Retargeted = (j.Status == statusDone || j.Status == statusFailed) && j.HeadSHA == pr.HeadSHA &&
+			j.BaseRef != "" && j.BaseRef != pr.BaseRef && !heads[[2]string{pr.Repo, j.BaseRef}]
+		if j.Outdated && !j.Retargeted && !pr.Draft && q.autoReview && now.Sub(j.seenAt) >= q.quietPeriod {
 			q.enqueue(k, pr)
 		}
 	}
@@ -538,6 +568,27 @@ func (q *reviewQueue) statuses() map[string]jobStatus {
 	return out
 }
 
+// isOutdated reports whether st, a done or failed result, is out of date for pr: its head moved, or pr is stacked
+// and its base moved (a lower PR changed). A non-stacked PR's base (the default branch) moves all the time, so it is not checked.
+// An unknown head or stored base never counts as changed.
+func isOutdated(st jobStatus, pr pullRequest, stacked bool) bool {
+	if st.Status != statusDone && st.Status != statusFailed || pr.HeadSHA == "" {
+		return false
+	}
+	return st.HeadSHA != pr.HeadSHA || stacked && st.BaseSHA != "" && pr.BaseSHA != "" && st.BaseSHA != pr.BaseSHA
+}
+
+// RebaseHint is the dashboard and details hint for a Retargeted result; empty otherwise.
+func (st jobStatus) RebaseHint() string {
+	switch {
+	case !st.Retargeted:
+		return ""
+	case st.BasePR > 0:
+		return fmt.Sprintf("Rebase needed: base was retargeted after #%d merged", st.BasePR)
+	}
+	return "Rebase needed: base was retargeted after its parent merged"
+}
+
 // enqueue and dispatch need q.mu held.
 func (q *reviewQueue) enqueue(key string, pr pullRequest) {
 	attempt := 1
@@ -589,7 +640,8 @@ func (q *reviewQueue) dispatch() {
 		j.Status, j.cancel = statusRunning, cancel
 		q.running++
 		pr, wf := j.pr, q.wf // sync replaces j.pr and setWorkflow q.wf under the lock; a running job keeps its workflow
-		runID, queuedAt, attempt := rand.Text(), j.queuedAt.UTC(), j.attempt
+		// basePR is read with pr, so a saved parent number matches the saved base branch
+		runID, queuedAt, attempt, basePR := rand.Text(), j.queuedAt.UTC(), j.attempt, q.parents[key]
 		earlier := q.store.loadEarlier(pr, pr.HeadSHA)
 		open := make([]pullRequest, 0, len(q.jobs))
 		for _, oj := range q.jobs {
@@ -605,6 +657,7 @@ func (q *reviewQueue) dispatch() {
 			if q.jobs[key] == j { // a cancelled or replaced job's result is dropped
 				j.cancel = nil
 				j.jobStatus = st
+				j.BasePR = basePR
 				q.store.save(pr, j.jobStatus)
 				outcome = st.Status
 			}
