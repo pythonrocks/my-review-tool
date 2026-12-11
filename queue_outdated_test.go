@@ -25,7 +25,7 @@ func clockQueue(t *testing.T, dir string, limit int, quiet time.Duration) (*revi
 // reviewed runs prs to the end, failing PR fail if non-zero, and waits for their results.
 func reviewed(t *testing.T, q *reviewQueue, f *fakes, fail int, prs ...pullRequest) {
 	t.Helper()
-	q.sync(prs)
+	q.sync(prs, "")
 	for range prs {
 		c := f.next(t)
 		if c.pr == key(fail) {
@@ -58,7 +58,7 @@ func TestQueueOutdatedOnNewCommit(t *testing.T) {
 		t.Fatal("current results reported outdated")
 	}
 	for range 2 {
-		q.sync([]pullRequest{hpr(1, "h2"), hpr(2, "h2")})
+		q.sync([]pullRequest{hpr(1, "h2"), hpr(2, "h2")}, "")
 	}
 	st := q.statuses()
 	if st[key(1)].Status != statusDone || st[key(2)].Status != statusFailed || !st[key(1)].Outdated || !st[key(2)].Outdated || st[key(1)].HeadSHA != "h1" {
@@ -68,7 +68,7 @@ func TestQueueOutdatedOnNewCommit(t *testing.T) {
 	if !saved(q.store, 1) || !saved(q.store, 2) {
 		t.Fatal("outdated result's file removed")
 	}
-	q.sync([]pullRequest{hpr(1, ""), hpr(2, "h2")})
+	q.sync([]pullRequest{hpr(1, ""), hpr(2, "h2")}, "")
 	if outdated(q, 1) {
 		t.Fatal("empty head counted as outdated")
 	}
@@ -77,19 +77,19 @@ func TestQueueOutdatedOnNewCommit(t *testing.T) {
 func TestQueueQuietPeriod(t *testing.T) {
 	q, f, now := clockQueue(t, t.TempDir(), 1, 5*time.Minute)
 	reviewed(t, q, f, 0, hpr(1, "h1"))
-	q.sync([]pullRequest{hpr(1, "h2")})
+	q.sync([]pullRequest{hpr(1, "h2")}, "")
 	*now = now.Add(4 * time.Minute)
-	q.sync([]pullRequest{hpr(1, "h3")}) // a second push resets the wait
+	q.sync([]pullRequest{hpr(1, "h3")}, "") // a second push resets the wait
 	*now = now.Add(4 * time.Minute)
-	q.sync([]pullRequest{hpr(1, "h3")})
+	q.sync([]pullRequest{hpr(1, "h3")}, "")
 	if !outdated(q, 1) {
 		t.Fatal("not outdated")
 	}
 	idle(t, q, f)
 	*now = now.Add(time.Minute)
-	q.sync([]pullRequest{hpr(1, "h3")})
+	q.sync([]pullRequest{hpr(1, "h3")}, "")
 	c := f.next(t)
-	q.sync([]pullRequest{hpr(1, "h3")})
+	q.sync([]pullRequest{hpr(1, "h3")}, "")
 	if st := q.statuses()[key(1)]; c.pr != key(1) || st.Status != statusRunning || st.HeadSHA != "h3" || st.Outdated || saved(q.store, 1) {
 		t.Fatalf("after the quiet period: %+v, file kept %v", st, saved(q.store, 1))
 	}
@@ -101,7 +101,7 @@ func TestQueueQuietPeriod(t *testing.T) {
 func TestQueueRerunSkipsQuietPeriod(t *testing.T) {
 	q, f, _ := clockQueue(t, t.TempDir(), 1, time.Hour)
 	reviewed(t, q, f, 0, hpr(1, "h1"))
-	q.sync([]pullRequest{hpr(1, "h2")})
+	q.sync([]pullRequest{hpr(1, "h2")}, "")
 	q.rerun(key(1))
 	f.next(t).ret <- nil
 	waitStatus(t, q, 1, statusDone)
@@ -113,9 +113,9 @@ func TestQueueRerunSkipsQuietPeriod(t *testing.T) {
 func TestQueueDraftOutdated(t *testing.T) {
 	q, f, now := clockQueue(t, t.TempDir(), 1, 0)
 	reviewed(t, q, f, 0, dpr(1, "h1")) // drafts are reviewed on first sight
-	q.sync([]pullRequest{dpr(1, "h2")})
+	q.sync([]pullRequest{dpr(1, "h2")}, "")
 	*now = now.Add(time.Hour)
-	q.sync([]pullRequest{dpr(1, "h2")})
+	q.sync([]pullRequest{dpr(1, "h2")}, "")
 	if !outdated(q, 1) {
 		t.Fatal("draft not outdated")
 	}
@@ -124,9 +124,9 @@ func TestQueueDraftOutdated(t *testing.T) {
 	f.next(t).ret <- nil
 	waitStatus(t, q, 1, statusDone)
 
-	q.sync([]pullRequest{dpr(1, "h3")})
+	q.sync([]pullRequest{dpr(1, "h3")}, "")
 	idle(t, q, f)
-	q.sync([]pullRequest{hpr(1, "h3")}) // marked ready
+	q.sync([]pullRequest{hpr(1, "h3")}, "") // marked ready
 	f.next(t).ret <- nil
 	waitStatus(t, q, 1, statusDone)
 	if st := q.statuses()[key(1)]; st.HeadSHA != "h3" {
@@ -137,9 +137,9 @@ func TestQueueDraftOutdated(t *testing.T) {
 func TestQueueReadyBecomesDraftWhileWaiting(t *testing.T) {
 	q, f, now := clockQueue(t, t.TempDir(), 1, 5*time.Minute)
 	reviewed(t, q, f, 0, hpr(1, "h1"))
-	q.sync([]pullRequest{hpr(1, "h2")})
+	q.sync([]pullRequest{hpr(1, "h2")}, "")
 	*now = now.Add(10 * time.Minute)
-	q.sync([]pullRequest{dpr(1, "h2")})
+	q.sync([]pullRequest{dpr(1, "h2")}, "")
 	if !outdated(q, 1) {
 		t.Fatal("not outdated")
 	}
@@ -148,9 +148,9 @@ func TestQueueReadyBecomesDraftWhileWaiting(t *testing.T) {
 
 func TestQueueQueuedJobFollowsHead(t *testing.T) {
 	q, f, _ := clockQueue(t, t.TempDir(), 1, time.Hour)
-	q.sync([]pullRequest{hpr(1, "h1"), hpr(2, "h1"), hpr(3, "h1")})
+	q.sync([]pullRequest{hpr(1, "h1"), hpr(2, "h1"), hpr(3, "h1")}, "")
 	c := f.next(t)
-	q.sync([]pullRequest{hpr(1, "h1"), dpr(2, "h2"), hpr(3, "h1")})
+	q.sync([]pullRequest{hpr(1, "h1"), dpr(2, "h2"), hpr(3, "h1")}, "")
 	if st := q.statuses()[key(2)]; fifoLen(q) != 2 || st.Status != statusQueued || st.HeadSHA != "h2" {
 		t.Fatalf("fifo %d, #2 %+v", fifoLen(q), st)
 	}
@@ -171,9 +171,9 @@ func TestQueueQueuedJobFollowsHead(t *testing.T) {
 
 func TestQueueRunningJobReplaced(t *testing.T) {
 	q, f, _ := clockQueue(t, t.TempDir(), 1, time.Hour)
-	q.sync([]pullRequest{hpr(1, "h1"), hpr(2, "h1")})
+	q.sync([]pullRequest{hpr(1, "h1"), hpr(2, "h1")}, "")
 	c1 := f.next(t)
-	q.sync([]pullRequest{hpr(1, "h2"), hpr(2, "h1")})
+	q.sync([]pullRequest{hpr(1, "h2"), hpr(2, "h1")}, "")
 	if !waitDone(c1.ctx) {
 		t.Fatal("running job not cancelled")
 	}
@@ -199,9 +199,9 @@ func TestQueueRunningJobReplaced(t *testing.T) {
 
 func TestQueueRunningDraftReplaced(t *testing.T) {
 	q, f, _ := clockQueue(t, t.TempDir(), 1, time.Hour)
-	q.sync([]pullRequest{dpr(1, "h1")})
+	q.sync([]pullRequest{dpr(1, "h1")}, "")
 	c1 := f.next(t)
-	q.sync([]pullRequest{dpr(1, "h2")})
+	q.sync([]pullRequest{dpr(1, "h2")}, "")
 	if !waitDone(c1.ctx) {
 		t.Fatal("running draft not cancelled")
 	}
@@ -215,10 +215,10 @@ func TestQueueRunningDraftReplaced(t *testing.T) {
 func TestQueueHeadReturnsToReviewed(t *testing.T) {
 	q, f, now := clockQueue(t, t.TempDir(), 1, 5*time.Minute)
 	reviewed(t, q, f, 0, hpr(1, "h1"))
-	q.sync([]pullRequest{hpr(1, "h2")})
-	q.sync([]pullRequest{hpr(1, "h1")})
+	q.sync([]pullRequest{hpr(1, "h2")}, "")
+	q.sync([]pullRequest{hpr(1, "h1")}, "")
 	*now = now.Add(time.Hour)
-	q.sync([]pullRequest{hpr(1, "h1")})
+	q.sync([]pullRequest{hpr(1, "h1")}, "")
 	if outdated(q, 1) || status(q, 1) != statusDone {
 		t.Fatalf("#1 %+v", q.statuses()[key(1)])
 	}
@@ -231,13 +231,13 @@ func TestQueueRestartWithOlderHead(t *testing.T) {
 	reviewed(t, q, f, 0, hpr(1, "h1"), dpr(2, "h1"))
 
 	q2, f2, now := clockQueue(t, dir, 1, 5*time.Minute)
-	q2.sync([]pullRequest{hpr(1, "h2"), dpr(2, "h2")})
+	q2.sync([]pullRequest{hpr(1, "h2"), dpr(2, "h2")}, "")
 	if !outdated(q2, 1) || !outdated(q2, 2) {
 		t.Fatalf("restored %+v", q2.statuses())
 	}
 	idle(t, q2, f2)
 	*now = now.Add(5 * time.Minute) // measured from startup
-	q2.sync([]pullRequest{hpr(1, "h2"), dpr(2, "h2")})
+	q2.sync([]pullRequest{hpr(1, "h2"), dpr(2, "h2")}, "")
 	if c := f2.next(t); c.pr != key(1) {
 		t.Fatalf("started %s", c.pr)
 	} else {

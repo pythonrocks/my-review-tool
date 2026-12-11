@@ -250,6 +250,9 @@ func settingsForm(cfg config, agent string, repos ...string) url.Values {
 	if cfg.AutoReview {
 		v.Set("auto_review", "1")
 	}
+	if cfg.ShowOwnPRs {
+		v.Set("show_own_prs", "1")
+	}
 	if cfg.CollectCommentStats {
 		v.Set("collect_comment_stats", "1")
 	}
@@ -571,5 +574,35 @@ func TestSettingsSaveAutoReview(t *testing.T) {
 	}
 	if cfg, err := loadConfig(path); err != nil || cfg.AutoReview { // what the app reads after a restart
 		t.Errorf("reloaded auto_review = %v, err %v", cfg.AutoReview, err)
+	}
+}
+
+func TestSettingsSaveShowOwnPRs(t *testing.T) {
+	path := writeConfig(t, `{"repositories": ["a/b"], "my_note": "keep"}`)
+	h, _ := holderFor(t, path)
+	if body := settingsReq(t, h, localReq(http.MethodGet, "/settings", "")).Body.String(); !strings.Contains(body,
+		`<input type="checkbox" name="show_own_prs" value="1" aria-describedby="show-own-hint"><span>Show my own pull requests</span>`) {
+		t.Error("Show my own pull requests checkbox missing or checked")
+	}
+	q := newReviewQueue(0, workflow{}, resultStore{dir: t.TempDir()})
+	h.onApply = func(c config) { q.setShowOwn(c.ShowOwnPRs) } // as in main.go
+	v := settingsForm(h.get(), "", "a/b")
+	v.Set("show_own_prs", "1")
+	if rec := postSettings(t, h, v, true, appOrigin); rec.Header().Get("HX-Redirect") != "/" {
+		t.Fatalf("Save: %d %s", rec.Code, rec.Body)
+	}
+	if saved := readFile(t, path); !h.get().ShowOwnPRs || !q.showOwn || !strings.Contains(saved, `"show_own_prs": true`) || !strings.Contains(saved, `"my_note": "keep"`) {
+		t.Errorf("show_own_prs %v, queue %v, saved %s", h.get().ShowOwnPRs, q.showOwn, saved)
+	}
+	if cfg, err := loadConfig(path); err != nil || !cfg.ShowOwnPRs {
+		t.Errorf("reloaded show_own_prs = %v, err %v", cfg.ShowOwnPRs, err)
+	}
+	if body := settingsReq(t, h, localReq(http.MethodGet, "/settings", "")).Body.String(); !strings.Contains(body, `name="show_own_prs" value="1" aria-describedby="show-own-hint" checked>`) {
+		t.Error("checkbox not checked after Save")
+	}
+	v.Del("show_own_prs")
+	postSettings(t, h, v, true, appOrigin)
+	if h.get().ShowOwnPRs || q.showOwn || !strings.Contains(readFile(t, path), `"show_own_prs": false`) {
+		t.Error("unchecking did not turn it off")
 	}
 }

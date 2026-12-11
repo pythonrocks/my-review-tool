@@ -221,7 +221,7 @@ func queueIn(t *testing.T, dir string, limit int) (*reviewQueue, *fakes) {
 	f := newFakes()
 	q := newReviewQueue(limit, workflow{noPolicy, okPrepare, f.step("code review"), okStep, okStep, asRisk(okStep), time.Minute, nil}, resultStore{dir: dir})
 	t.Cleanup(func() {
-		q.sync(nil)
+		q.sync(nil, "")
 		waitFor(t, "jobs to end", func() bool {
 			q.mu.Lock()
 			defer q.mu.Unlock()
@@ -252,7 +252,7 @@ func fifoLen(q *reviewQueue) int {
 
 func TestQueueConcurrencyAndOrder(t *testing.T) {
 	q, f := queueFakes(t, 2)
-	q.sync([]pullRequest{pr(1), pr(2), pr(3), pr(4), pr(5)})
+	q.sync([]pullRequest{pr(1), pr(2), pr(3), pr(4), pr(5)}, "")
 	count := func(s string) (n int) {
 		for _, st := range q.statuses() {
 			if st.Status == s {
@@ -288,7 +288,7 @@ func TestQueueConcurrencyAndOrder(t *testing.T) {
 
 func TestQueueRerunGoesToBack(t *testing.T) {
 	q, f := queueFakes(t, 1)
-	q.sync([]pullRequest{pr(1), pr(2), pr(3)})
+	q.sync([]pullRequest{pr(1), pr(2), pr(3)}, "")
 	f.next(t).ret <- nil // 1
 	c2 := f.next(t)
 	waitStatus(t, q, 1, statusDone)
@@ -305,7 +305,7 @@ func TestQueueRerunGoesToBack(t *testing.T) {
 
 func TestQueueRerun(t *testing.T) {
 	q, f := queueFakes(t, 1)
-	q.sync([]pullRequest{pr(1), pr(2)})
+	q.sync([]pullRequest{pr(1), pr(2)}, "")
 	c1 := f.next(t)
 	if q.rerun("o/r#9") {
 		t.Fatal("rerun of an unknown PR succeeded")
@@ -355,13 +355,13 @@ func TestQueueRerun(t *testing.T) {
 
 func TestQueueSyncCancels(t *testing.T) {
 	q, f := queueFakes(t, 1)
-	q.sync([]pullRequest{pr(1), pr(2), pr(3)})
+	q.sync([]pullRequest{pr(1), pr(2), pr(3)}, "")
 	c1 := f.next(t)
-	q.sync([]pullRequest{pr(1), pr(3)}) // 2 closed while queued
+	q.sync([]pullRequest{pr(1), pr(3)}, "") // 2 closed while queued
 	if _, ok := q.statuses()[key(2)]; ok || fifoLen(q) != 1 {
 		t.Fatalf("closed queued PR still known: fifo %d", fifoLen(q))
 	}
-	q.sync([]pullRequest{pr(3)}) // 1 closed while running
+	q.sync([]pullRequest{pr(3)}, "") // 1 closed while running
 	if !waitDone(c1.ctx) {
 		t.Fatal("running job not cancelled")
 	}
@@ -478,7 +478,7 @@ func TestQueueFindings(t *testing.T) {
 	f.summary = "Adds a."
 	p := pr(1)
 	p.HeadSHA = "h1"
-	q.sync([]pullRequest{p})
+	q.sync([]pullRequest{p}, "")
 	if got := q.statuses()[key(1)].HeadSHA; got != "h1" {
 		t.Fatalf("queued HeadSHA = %q", got)
 	}
@@ -751,7 +751,7 @@ func TestRunWorkflowKeepsPolicyItStartedWith(t *testing.T) {
 func TestQueueShutdown(t *testing.T) {
 	dir := t.TempDir()
 	q, f := queueIn(t, dir, 1)
-	q.sync([]pullRequest{pr(1), pr(2)})
+	q.sync([]pullRequest{pr(1), pr(2)}, "")
 	c1 := f.next(t)
 	q.shutdown(5 * time.Second)
 	if !waitDone(c1.ctx) {

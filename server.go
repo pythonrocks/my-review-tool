@@ -1366,10 +1366,7 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		pr, ok := findPR(r.PathValue("owner")+"/"+r.PathValue("name"), number)
 		return pr, err == nil && ok
 	}
-	ownPR := func(pr pullRequest) bool {
-		login := p.snapshot().Login
-		return login != "" && strings.EqualFold(login, pr.Author)
-	}
+	ownPR := func(pr pullRequest) bool { return isOwn(pr, p.snapshot().Login) }
 	// reviewState is what a review of pr would submit now: the rows and line comments of a done result (nil otherwise)
 	// with the pending review p, and the included, matching, non-posted drafts in row order, line comments last.
 	reviewState := func(pr pullRequest) (st jobStatus, known bool, pend pendingPR, items, comments []checkItem, drafts []pendingDraft) {
@@ -1622,6 +1619,9 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 		slices.SortFunc(snap.PRs, compareRows(review)) // snapshot returns a fresh slice
 		stk := stacks(snap.PRs)
 		snap.PRs = groupStacks(snap.PRs, stk) // before filtering, so a hidden member leaves a gap in k/n
+		if !ch.get().ShowOwnPRs {             // own PRs leave the dashboard entirely: no rows, no choices, not counted in Hidden
+			snap.PRs = slices.DeleteFunc(snap.PRs, func(pr pullRequest) bool { return isOwn(pr, snap.Login) })
+		}
 		f := parseFilter(r.URL.Query())
 		d := indexData{Repositories: ch.get().Repositories, ShowDebug: ch.get().ShowDebug, Poll: snap, Filter: f, Query: f.query(), Chips: f.chips(), Review: review, Stacks: stk,
 			Orgs:    choices(snap.PRs, func(pr pullRequest) string { o, _, _ := strings.Cut(pr.Repo, "/"); return o }, f.Org),

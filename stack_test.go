@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -221,5 +222,44 @@ func TestLowerDiffs(t *testing.T) {
 		if _, err := os.Stat(tmp + "/stack"); !os.IsNotExist(err) {
 			t.Errorf("pos %d: stack dir exists", s.Pos)
 		}
+	}
+}
+
+// ownSetup is a dashboard of o/r with the stack #1 ← #2 ← #3, #2 opened by Me, and an unrelated #4 by bob; the login is me.
+func ownSetup(t *testing.T, login string) (*poller, *reviewQueue) {
+	prs := []pullRequest{spr("o/r", 1, "main", "s1"), spr("o/r", 2, "s1", "s2"), spr("o/r", 3, "s2", "s3"), spr("o/r", 4, "main", "other")}
+	for i := range prs {
+		prs[i].Author = "bob"
+	}
+	prs[1].Author = "Me"
+	p := newPoller([]string{"o/r"}, (&fakeFetch{prs: map[string][]pullRequest{"o/r": prs}}).fetch, func(context.Context) (string, error) { return login, nil })
+	p.poll(context.Background())
+	return p, newReviewQueue(0, workflow{}, resultStore{dir: t.TempDir()})
+}
+
+func TestIndexOwnHidden(t *testing.T) {
+	cfg := config{Repositories: []string{"o/r"}, Concurrency: 2}
+	p, q := ownSetup(t, "me")
+	body := serve(cfg, "myreview.json", p, q, localReq("GET", "/", "")).Body.String()
+	if got := fmt.Sprint(rowIDs(body)); got != "[o/r#1 o/r#3 o/r#4]" {
+		t.Errorf("rows %s, want [o/r#1 o/r#3 o/r#4]", got)
+	}
+	mustContain(t, body, "Stack 1/3", "Stack 3/3")
+	if strings.Contains(body, "Stack 2/3") || strings.Contains(body, ">Me<") || strings.Contains(body, "hidden by filters") {
+		t.Errorf("own PR listed, offered as an author or counted as hidden:\n%s", body)
+	}
+	if code, _ := details(t, cfg, p, q, "/pr/o/r/2"); code != http.StatusOK {
+		t.Errorf("GET /pr/o/r/2 = %d, want 200", code)
+	}
+
+	cfg.ShowOwnPRs = true
+	body = serve(cfg, "myreview.json", p, q, localReq("GET", "/", "")).Body.String()
+	if got := fmt.Sprint(rowIDs(body)); got != "[o/r#1 o/r#2 o/r#3 o/r#4]" || !strings.Contains(body, ">Me<") {
+		t.Errorf("setting on: rows %s, or Me not offered as an author", got)
+	}
+	cfg.ShowOwnPRs = false
+	p, q = ownSetup(t, "")
+	if got := fmt.Sprint(rowIDs(serve(cfg, "myreview.json", p, q, localReq("GET", "/", "")).Body.String())); got != "[o/r#1 o/r#2 o/r#3 o/r#4]" {
+		t.Errorf("login unknown: rows %s", got)
 	}
 }

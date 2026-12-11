@@ -378,6 +378,7 @@ type reviewQueue struct {
 	running    int
 	parents    map[string]int // by prKey: the number of a stacked PR's parent in the last sync
 	autoReview bool           // false: PRs with no saved result are on demand and outdated results are not requeued
+	showOwn    bool           // show_own_prs; false: the user's own PRs are treated as if autoReview were off
 }
 
 // shortcut: file I/O under the queue lock; files are small and local, move it out if it shows up in latency.
@@ -392,13 +393,25 @@ func (q *reviewQueue) setAutoReview(on bool) {
 	q.autoReview = on
 }
 
+// setShowOwn sets show_own_prs from the next sync; queued and running reviews are kept.
+func (q *reviewQueue) setShowOwn(on bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.showOwn = on
+}
+
+// isOwn reports whether pr was opened by login; with login unknown nothing is own.
+func isOwn(pr pullRequest, login string) bool {
+	return login != "" && strings.EqualFold(pr.Author, login)
+}
+
 func prKey(pr pullRequest) string { return fmt.Sprintf("%s#%d", pr.Repo, pr.Number) }
 
 // sync restores or queues PRs it has not seen, in the order given (marking ones older than maxAge with no saved result on demand), follows new commits of known PRs,
 // (or all of them when autoReview is off), queues a ready PR's outdated result (only when autoReview is on) once its head has been quiet for quietPeriod,
 // marks PRs matching a skip rule as skipped (cancelling their job and deleting their result),
-// and cancels and forgets PRs no longer listed.
-func (q *reviewQueue) sync(prs []pullRequest) {
+// and cancels and forgets PRs no longer listed. With showOwn off, PRs by login are handled as if autoReview were off.
+func (q *reviewQueue) sync(prs []pullRequest, login string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	now := q.now()
@@ -431,6 +444,7 @@ func (q *reviewQueue) sync(prs []pullRequest) {
 		}
 		// only a PR with a parent in the stack follows its base; the bottom PR's base is the default branch
 		stacked := q.parents[k] > 0
+		own := !q.showOwn && isOwn(pr, login)
 		switch {
 		case j == nil || j.Status == statusSkipped || j.Status == statusOnDemand:
 			if st, ok := q.store.load(pr); ok {
@@ -438,6 +452,8 @@ func (q *reviewQueue) sync(prs []pullRequest) {
 				if st.Metrics != nil {
 					q.jobs[k].attempt = st.Metrics.Attempt // a Re-run after a restart counts on
 				}
+			} else if own {
+				q.jobs[k] = &job{pr: pr, jobStatus: jobStatus{Status: statusOnDemand, Reason: "your own pull request"}, seenAt: now}
 			} else if !q.autoReview {
 				q.jobs[k] = &job{pr: pr, jobStatus: jobStatus{Status: statusOnDemand, Reason: "automatic reviews are off"}, seenAt: now}
 			} else if q.maxAge > 0 && now.Sub(pr.Created) > q.maxAge {
@@ -467,7 +483,7 @@ func (q *reviewQueue) sync(prs []pullRequest) {
 		j.Outdated = isOutdated(j.jobStatus, pr, stacked)
 		j.Retargeted = (j.Status == statusDone || j.Status == statusFailed) && j.HeadSHA == pr.HeadSHA &&
 			j.BaseRef != "" && j.BaseRef != pr.BaseRef && !heads[[2]string{pr.Repo, j.BaseRef}]
-		if j.Outdated && !j.Retargeted && !pr.Draft && q.autoReview && now.Sub(j.seenAt) >= q.quietPeriod {
+		if j.Outdated && !j.Retargeted && !pr.Draft && q.autoReview && !own && now.Sub(j.seenAt) >= q.quietPeriod {
 			q.enqueue(k, pr)
 		}
 	}

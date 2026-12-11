@@ -46,13 +46,13 @@ func TestOrderKeptOnRerun(t *testing.T) {
 func TestOrderKeptOnNewCommit(t *testing.T) {
 	q, prs, now := orderSetup(t)
 	prs[0].HeadSHA = "h2"
-	q.sync(prs)
+	q.sync(prs, "")
 	if !outdated(q, 1) {
 		t.Fatal("A not outdated")
 	}
 	wantOrder(t, q, prs, "outdated")
 	*now = now.Add(5 * time.Minute)
-	q.sync(prs)
+	q.sync(prs, "")
 	if s := status(q, 1); s != statusQueued {
 		t.Fatalf("A is %q after the quiet period, want queued", s)
 	}

@@ -28,7 +28,7 @@ func TestQueueSavesAndRestores(t *testing.T) {
 	f.findings = []finding{{Severity: "High", File: "a.go", Line: 3, Description: "d"}}
 	f.summary = "Adds a."
 	prs := []pullRequest{hpr(1, "h1"), hpr(2, "h2"), hpr(3, "h3")}
-	q.sync(prs)
+	q.sync(prs, "")
 	f.next(t).ret <- nil
 	f.next(t).ret <- errors.New("boom")
 	f.next(t).ret <- nil
@@ -41,7 +41,7 @@ func TestQueueSavesAndRestores(t *testing.T) {
 	want := q.statuses()
 
 	q2, f2 := queueIn(t, dir, 1)
-	q2.sync([]pullRequest{prs[0], prs[1], hpr(3, "new head"), hpr(4, "h4")})
+	q2.sync([]pullRequest{prs[0], prs[1], hpr(3, "new head"), hpr(4, "h4")}, "")
 	got := q2.statuses()
 	for n := 1; n <= 2; n++ {
 		if g, w := got[key(n)], want[key(n)]; g.Status != w.Status || g.FailedStep != w.FailedStep || g.Reason != w.Reason || g.Summary != w.Summary || g.HeadSHA != w.HeadSHA || !reflect.DeepEqual(g.riskDecision, w.riskDecision) || len(g.Findings) != len(w.Findings) || (len(g.Findings) > 0 && !reflect.DeepEqual(g.Findings[0], w.Findings[0])) {
@@ -69,7 +69,7 @@ func TestQueueSavesAndRestores(t *testing.T) {
 
 func TestQueueCancelledAndReplacedSaveNothing(t *testing.T) {
 	q, f := queueFakes(t, 1)
-	q.sync([]pullRequest{hpr(1, "h"), hpr(2, "h")})
+	q.sync([]pullRequest{hpr(1, "h"), hpr(2, "h")}, "")
 	c1 := f.next(t)
 	q.rerun(key(1)) // replaces the running job; it is queued behind 2
 	c1.ret <- nil
@@ -77,7 +77,7 @@ func TestQueueCancelledAndReplacedSaveNothing(t *testing.T) {
 	if saved(q.store, 1) {
 		t.Fatal("replaced job saved its result")
 	}
-	q.sync([]pullRequest{hpr(1, "h")}) // cancels 2
+	q.sync([]pullRequest{hpr(1, "h")}, "") // cancels 2
 	c2.ret <- nil
 	f.next(t).ret <- errors.New("boom") // 1's fresh run
 	waitStatus(t, q, 1, "failed: code review: boom")
@@ -100,7 +100,7 @@ func TestQueueBadFileIsQueued(t *testing.T) {
 		t.Fatal(err)
 	}
 	q, f := queueIn(t, dir, 1)
-	log := stderrOf(t, func() { q.sync([]pullRequest{hpr(1, "h"), hpr(2, "h")}) })
+	log := stderrOf(t, func() { q.sync([]pullRequest{hpr(1, "h"), hpr(2, "h")}, "") })
 	if strings.Count(log, "ignoring saved result") != 2 {
 		t.Fatalf("stderr = %q", log)
 	}
@@ -117,7 +117,7 @@ func TestQueueDoneFileWithoutRecommendationIsQueued(t *testing.T) {
 	s := resultStore{dir: dir}
 	s.save(hpr(1, "h"), jobStatus{Status: statusDone, HeadSHA: "h"}) // as saved before risk assessment existed
 	q, f := queueIn(t, dir, 1)
-	if log := stderrOf(t, func() { q.sync([]pullRequest{hpr(1, "h")}) }); log != "" {
+	if log := stderrOf(t, func() { q.sync([]pullRequest{hpr(1, "h")}, "") }); log != "" {
 		t.Fatalf("stderr = %q, want silent", log)
 	}
 	f.next(t).ret <- nil
@@ -130,7 +130,7 @@ func TestQueueDoneFileWithoutRecommendationIsQueued(t *testing.T) {
 func TestQueueRerunAndSyncRemoveFile(t *testing.T) {
 	dir := t.TempDir()
 	q, f := queueIn(t, dir, 1)
-	q.sync([]pullRequest{hpr(1, "h"), hpr(2, "h")})
+	q.sync([]pullRequest{hpr(1, "h"), hpr(2, "h")}, "")
 	f.next(t).ret <- nil
 	c := f.next(t)
 	waitStatus(t, q, 1, statusDone)
@@ -139,14 +139,14 @@ func TestQueueRerunAndSyncRemoveFile(t *testing.T) {
 		t.Fatal("re-run left the file")
 	}
 	q2, f2 := queueIn(t, dir, 1) // restart while #1 is queued and #2 running
-	q2.sync([]pullRequest{hpr(1, "h"), hpr(2, "h")})
+	q2.sync([]pullRequest{hpr(1, "h"), hpr(2, "h")}, "")
 	if status(q2, 1) != statusRunning || status(q2, 2) != statusQueued {
 		t.Fatalf("after restart: %q %q", status(q2, 1), status(q2, 2))
 	}
 	f2.next(t).ret <- nil
 	c.ret <- nil
 	waitStatus(t, q, 2, statusDone)
-	q.sync([]pullRequest{hpr(1, "h")})
+	q.sync([]pullRequest{hpr(1, "h")}, "")
 	if saved(q.store, 2) {
 		t.Fatal("dropped PR's file kept")
 	}
@@ -199,7 +199,7 @@ func TestQueueRecordsSavedAndDroppedRuns(t *testing.T) {
 	recorded := func(n int) func() bool {
 		return func() bool { mu.Lock(); defer mu.Unlock(); return len(got) == n }
 	}
-	q.sync([]pullRequest{hpr(1, "h")})
+	q.sync([]pullRequest{hpr(1, "h")}, "")
 	f.next(t)
 	q.rerun(key(1)) // drops the running run
 	waitFor(t, "dropped run recorded", recorded(1))
@@ -224,7 +224,7 @@ func TestQueueShutdownRecordsRunEndingInItsWait(t *testing.T) {
 		time.Sleep(200 * time.Millisecond) // widens the gap between the run ending and its record being queued
 		mdb.record(r)
 	}
-	q.sync([]pullRequest{pr(1)})
+	q.sync([]pullRequest{pr(1)}, "")
 	f.next(t)
 	q.shutdown(5 * time.Second) // cancels the run, which ends within the wait
 	mdb.close(5 * time.Second)

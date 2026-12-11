@@ -72,7 +72,7 @@ func TestPendingPruneAndRerun(t *testing.T) {
 	}
 	exists := func(k string) bool { _, err := os.Stat(q.pending.file(k)); return err == nil }
 	q.store.remove("a/b#1") // what enqueue does on Re-run and new commits
-	q.sync(nil)             // the forget path
+	q.sync(nil, "")         // the forget path
 	if !exists("a/b#1") {
 		t.Fatal("pending file removed with the result")
 	}
