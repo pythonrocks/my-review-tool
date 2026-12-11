@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.5.0](https://github.com/pythonrocks/my-review-tool/compare/v1.4.0...v1.5.0) (2026-12-11)
+
+
+### Features
+
+* detect stacked PRs, group them on the dashboard and add a Stack panel to the details page ([#50](https://github.com/pythonrocks/my-review-tool/issues/50)) ([8c419e6](https://github.com/pythonrocks/my-review-tool/commit/8c419e630bc1ce6280d0e8a7ebba8861e25f2c31))
+* drop review points in code from lower stacked PRs and report a summary count ([#54](https://github.com/pythonrocks/my-review-tool/issues/54)) ([c678d57](https://github.com/pythonrocks/my-review-tool/commit/c678d575beffaf7a869553e0a76bf1462b08a57d))
+* give review agents stack context and the lower PRs' diffs ([#52](https://github.com/pythonrocks/my-review-tool/issues/52)) ([4f5a8fb](https://github.com/pythonrocks/my-review-tool/commit/4f5a8fb03541d9863b3e7502c10298d850648a00))
+* hide the user's own pull requests from the dashboard and do not review them automatically ([#56](https://github.com/pythonrocks/my-review-tool/issues/56)) ([f9e2dfc](https://github.com/pythonrocks/my-review-tool/commit/f9e2dfc07e92d7664d543d39ad29310afa62ba3b))
+* mark stacked PR reviews outdated when the base moves and hint a rebase after retarget ([#53](https://github.com/pythonrocks/my-review-tool/issues/53)) ([e02eb67](https://github.com/pythonrocks/my-review-tool/commit/e02eb671d36406a88439a6fff1f3a44f218e1249))
+
+
+### Bug Fixes
+
+* show a failed review as a ⚠ badge with the message on hover ([#55](https://github.com/pythonrocks/my-review-tool/issues/55)) ([57f37e3](https://github.com/pythonrocks/my-review-tool/commit/57f37e3e20ea74823463a9b683165b820fa5f7c4))
+
 ## [1.4.0](https://github.com/pythonrocks/my-review-tool/compare/v1.3.0...v1.4.0) (2026-12-10)
 
 
