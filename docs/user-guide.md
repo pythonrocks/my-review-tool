@@ -70,7 +70,7 @@ Hide drafts is on by default too, so draft PRs are hidden and counted in the sam
 
 ### New commits and drafts
 
-A done or failed result is **outdated** when it was produced for an older commit than the PR's current head (as of the latest poll). An empty head from GitHub never makes a result outdated. A [stacked](#stacked-pull-requests) PR's result is also outdated when its base commit moved, for example when the PR below it got new commits; it is queued again like a PR with a new commit (the quiet period restarts when the base moves). This rule is not applied to a PR outside a stack, whose base (the default branch) moves all the time, nor to a result saved before base commits were stored. When the queue sees a new head commit:
+A done or failed result is **outdated** when it was produced for an older commit than the PR's current head (as of the latest poll). An empty head from GitHub never makes a result outdated. A [stacked](#stacked-pull-requests) PR's result is also outdated when its base commit moved, for example when the PR below it got new commits; it is queued again like a PR with a new commit (the quiet period restarts when the base moves), and a review running for it is cancelled and queued again. This rule is not applied to a PR outside a stack or to the bottom PR of a stack, whose base (the default branch) moves all the time, nor to a result saved before base commits were stored. When the queue sees a new head commit:
 
 - `done` or `failed`: the result is kept and becomes outdated; the wait for the quiet period starts now;
 - `queued`: the job is switched to the new head and keeps its place in the queue;

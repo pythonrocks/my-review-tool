@@ -419,6 +419,8 @@ func (q *reviewQueue) sync(prs []pullRequest) {
 			q.jobs[k] = &job{pr: pr, jobStatus: jobStatus{Status: statusSkipped, Reason: reason, SkipRule: rule}, seenAt: now}
 			continue
 		}
+		// only a PR with a parent in the stack follows its base; the bottom PR's base is the default branch
+		stacked := q.parents[k] > 0
 		switch {
 		case j == nil || j.Status == statusSkipped || j.Status == statusOnDemand:
 			if st, ok := q.store.load(pr); ok {
@@ -442,9 +444,12 @@ func (q *reviewQueue) sync(prs []pullRequest) {
 				j.cancel()
 				q.enqueue(k, pr)
 			}
+		case stacked && pr.BaseSHA != j.pr.BaseSHA && j.Status == statusRunning: // a lower PR changed: review the new base
+			j.seenAt = now
+			j.cancel()
+			q.enqueue(k, pr)
 		}
 		j = q.jobs[k]
-		_, stacked := stk[prKey(pr)]
 		if stacked && pr.BaseSHA != j.pr.BaseSHA {
 			j.seenAt = now // a moved base waits out the quiet period like a push
 		}
@@ -630,7 +635,8 @@ func (q *reviewQueue) dispatch() {
 		j.Status, j.cancel = statusRunning, cancel
 		q.running++
 		pr, wf := j.pr, q.wf // sync replaces j.pr and setWorkflow q.wf under the lock; a running job keeps its workflow
-		runID, queuedAt, attempt := rand.Text(), j.queuedAt.UTC(), j.attempt
+		// basePR is read with pr, so a saved parent number matches the saved base branch
+		runID, queuedAt, attempt, basePR := rand.Text(), j.queuedAt.UTC(), j.attempt, q.parents[key]
 		earlier := q.store.loadEarlier(pr, pr.HeadSHA)
 		go func() {
 			st := runWorkflow(ctx, pr, wf, earlier)
@@ -641,7 +647,7 @@ func (q *reviewQueue) dispatch() {
 			if q.jobs[key] == j { // a cancelled or replaced job's result is dropped
 				j.cancel = nil
 				j.jobStatus = st
-				j.BasePR = q.parents[key]
+				j.BasePR = basePR
 				q.store.save(pr, j.jobStatus)
 				outcome = st.Status
 			}

@@ -54,6 +54,40 @@ func TestQueueStackedBaseMoved(t *testing.T) {
 	}
 }
 
+// The bottom PR of a stack sits on the default branch, so its moving base is ignored like any non-stacked PR's.
+func TestQueueStackBottomBaseMoved(t *testing.T) {
+	q, f, _ := clockQueue(t, t.TempDir(), 1, 0)
+	p1, p2 := bpr(1, "h1", "m1", "main", "s1"), bpr(2, "h2", "h1", "s1", "s2")
+	reviewed(t, q, f, 0, p1, p2)
+	p1.BaseSHA = "m2"
+	q.sync([]pullRequest{p1, p2})
+	if outdated(q, 1) || status(q, 1) != statusDone {
+		t.Fatalf("bottom PR with a moved base: %+v", q.statuses()[key(1)])
+	}
+	idle(t, q, f)
+}
+
+// A lower PR's commit during the upper PR's review cancels that run and queues the new base.
+func TestQueueStackedBaseMovedWhileRunning(t *testing.T) {
+	q, f, _ := clockQueue(t, t.TempDir(), 1, 0)
+	p1, p2 := bpr(1, "h1", "m1", "main", "s1"), bpr(2, "h2", "h1", "s1", "s2")
+	reviewed(t, q, f, 0, p1)
+	q.sync([]pullRequest{p1, p2})
+	c := f.next(t)
+	p1.HeadSHA, p2.BaseSHA = "h1b", "h1b"
+	q.sync([]pullRequest{p1, p2})
+	if !waitDone(c.ctx) {
+		t.Fatal("running job not cancelled")
+	}
+	for range 2 { // #1 (new head) and #2 (new base)
+		f.next(t).ret <- nil
+	}
+	waitStatus(t, q, 2, statusDone)
+	if st := q.statuses()[key(2)]; st.BaseSHA != "h1b" || st.BasePR != 1 || st.Outdated {
+		t.Fatalf("#2 %+v", st)
+	}
+}
+
 func TestQueueNonStackedBaseMoved(t *testing.T) {
 	q, f, _ := clockQueue(t, t.TempDir(), 1, 0)
 	p := bpr(1, "h1", "m1", "main", "s1")
