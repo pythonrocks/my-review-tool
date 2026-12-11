@@ -18,9 +18,9 @@ import (
 )
 
 const (
-	maxCheckout = 500 << 20 // extracted bytes
-	maxDiff     = 256 << 10
-	maxBody     = 16 << 10 // bytes kept of the PR description
+	maxCheckout   = 500 << 20 // extracted bytes
+	maxDiff       = 256 << 10
+	maxBody       = 16 << 10           // bytes kept of the PR description
 	diffCutMarker = "[cut at 256 KiB]" // ends a lower stack PR's diff cut at maxDiff
 
 	// Base branch docs caps.
