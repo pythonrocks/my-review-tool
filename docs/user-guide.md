@@ -27,9 +27,9 @@ myReview asks your login shell for `PATH` (`$SHELL -lic`, 5 s timeout), so `gh`,
 
 ## Review workflow
 
-Every open pull request on the dashboard gets a review workflow automatically, without any action from you. After each poll the full list of open pull requests goes to an in-memory review queue:
+Your own pull requests are not on the dashboard unless **Show my own pull requests** is on; their details pages still open. Every open pull request on the dashboard gets a review workflow automatically, without any action from you. After each poll the full list of open pull requests goes to an in-memory review queue:
 
-- a pull request the queue has not seen and that has no saved result is queued, in dashboard order (ready before drafts, oldest first), drafts included, if it was created at most `auto_review_max_age` ago (default 7 days, `"0s"` for no limit). An older one, or any such PR while the `auto_review` setting (**Run reviews automatically**) is off, is `on demand`: nothing runs until you click Run (`POST /rerun`), and from then on it follows the normal rules, including re-review after new commits. On demand is never saved and is recomputed on every poll; a new commit keeps it on demand;
+- a pull request the queue has not seen and that has no saved result is queued, in dashboard order (ready before drafts, oldest first), drafts included, if it was created at most `auto_review_max_age` ago (default 7 days, `"0s"` for no limit). An older one, or any such PR while the `auto_review` setting (**Run reviews automatically**) is off, is `on demand`, and so is your own pull request (author equals the `gh` login, ignoring case) while **Show my own pull requests** (`show_own_prs`) is off: nothing runs until you click Run (`POST /rerun`), and from then on it follows the normal rules, including re-review after new commits. On demand is never saved and is recomputed on every poll; a new commit keeps it on demand;
 - a pull request with new commits is handled as described in [New commits and drafts](#new-commits-and-drafts);
 - at most `concurrency` workflows run at once; the rest wait in first-in, first-out order;
 - a pull request that a successful fetch no longer lists (merged or closed) is dropped from the queue, and its run is cancelled. A failed fetch, or `gh` missing or logged out, keeps the last good list, so it never cancels anything.

@@ -961,6 +961,22 @@ func TestDetailsOutdated(t *testing.T) {
 	}
 }
 
+func TestDetailsOutdatedOwn(t *testing.T) {
+	cfg := config{Repositories: []string{"a/b"}, Concurrency: 2, AutoReview: true}
+	pr := pullRequest{Repo: "a/b", Number: 1, HeadSHA: "1111111222", Author: "Me"}
+	p := newPoller(cfg.Repositories, (&fakeFetch{prs: map[string][]pullRequest{"a/b": {pr}}}).fetch, func(context.Context) (string, error) { return "me", nil })
+	p.poll(context.Background())
+	q := newReviewQueue(0, workflow{}, resultStore{dir: t.TempDir()})
+	q.quietPeriod = 5 * time.Minute
+	q.jobs[prKey(pr)] = &job{pr: pr, jobStatus: jobStatus{Status: statusDone, HeadSHA: "abcdef0123", Outdated: true,
+		riskDecision: riskDecision{Recommendation: recAutomated, Risk: "Low"}}}
+	_, body := details(t, cfg, p, q, "/pr/a/b/1")
+	mustContain(t, body, `<code class="sha">1111111</code>. Your own pull requests are not reviewed automatically: click Re-run review to review the new commits.</span></p>`)
+	cfg.ShowOwnPRs = true
+	_, body = details(t, cfg, p, q, "/pr/a/b/1")
+	mustContain(t, body, `<code class="sha">1111111</code>. A new review is queued 5m0s after the last push.</span></p>`)
+}
+
 func TestIndexOrder(t *testing.T) {
 	cfg := config{Repositories: []string{"a/b", "c/d"}, Concurrency: 2}
 	human := func(risk string) jobStatus {

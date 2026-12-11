@@ -128,6 +128,7 @@ func main() {
 	q.quietPeriod = cfg.QuietPeriod.Duration
 	q.maxAge = cfg.autoReviewMaxAge
 	q.autoReview = cfg.AutoReview
+	q.showOwn = cfg.ShowOwnPRs
 	q.skip = cfg.Skip
 	q.record = mdb.record
 	q.recordReview = mdb.recordReview
@@ -144,9 +145,10 @@ func main() {
 		p.setRepos(c.Repositories)
 		q.setWorkflow(newWorkflow(c, ghPolicy, runAgent))
 		q.setAutoReview(c.AutoReview)
+		q.setShowOwn(c.ShowOwnPRs)
 	}
 	p.onPoll = func(s pollSnapshot) {
-		q.sync(s.PRs)
+		q.sync(s.PRs, s.Login)
 		q.prune(s.Fetched, s)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

@@ -48,7 +48,7 @@ func TestQueueStackedBaseMoved(t *testing.T) {
 	}
 	// #1 gets a commit: #2's base moves, its head does not
 	p1.HeadSHA, p2.BaseSHA = "h1b", "h1b"
-	q.sync([]pullRequest{p1, p2})
+	q.sync([]pullRequest{p1, p2}, "")
 	if s := status(q, 2); s != statusQueued && s != statusRunning {
 		t.Fatalf("#2 is %s, want requeued", s)
 	}
@@ -60,7 +60,7 @@ func TestQueueStackBottomBaseMoved(t *testing.T) {
 	p1, p2 := bpr(1, "h1", "m1", "main", "s1"), bpr(2, "h2", "h1", "s1", "s2")
 	reviewed(t, q, f, 0, p1, p2)
 	p1.BaseSHA = "m2"
-	q.sync([]pullRequest{p1, p2})
+	q.sync([]pullRequest{p1, p2}, "")
 	if outdated(q, 1) || status(q, 1) != statusDone {
 		t.Fatalf("bottom PR with a moved base: %+v", q.statuses()[key(1)])
 	}
@@ -72,10 +72,10 @@ func TestQueueStackedBaseMovedWhileRunning(t *testing.T) {
 	q, f, _ := clockQueue(t, t.TempDir(), 1, 0)
 	p1, p2 := bpr(1, "h1", "m1", "main", "s1"), bpr(2, "h2", "h1", "s1", "s2")
 	reviewed(t, q, f, 0, p1)
-	q.sync([]pullRequest{p1, p2})
+	q.sync([]pullRequest{p1, p2}, "")
 	c := f.next(t)
 	p1.HeadSHA, p2.BaseSHA = "h1b", "h1b"
-	q.sync([]pullRequest{p1, p2})
+	q.sync([]pullRequest{p1, p2}, "")
 	if !waitDone(c.ctx) {
 		t.Fatal("running job not cancelled")
 	}
@@ -93,7 +93,7 @@ func TestQueueNonStackedBaseMoved(t *testing.T) {
 	p := bpr(1, "h1", "m1", "main", "s1")
 	reviewed(t, q, f, 0, p)
 	p.BaseSHA = "m2"
-	q.sync([]pullRequest{p})
+	q.sync([]pullRequest{p}, "")
 	if outdated(q, 1) || status(q, 1) != statusDone {
 		t.Fatalf("non-stacked PR with a moved base: %+v", q.statuses()[key(1)])
 	}
@@ -106,7 +106,7 @@ func TestQueueRetargetedAfterMerge(t *testing.T) {
 	reviewed(t, q, f, 0, p1, p2, p3)
 	// #1 is squash-merged: GitHub retargets #2 to main; #3 still sits on #2
 	p2.BaseSHA, p2.BaseRef = "m2", "main"
-	q.sync([]pullRequest{p2, p3})
+	q.sync([]pullRequest{p2, p3}, "")
 	st := q.statuses()[key(2)]
 	if !st.Retargeted || status(q, 2) != statusDone || st.RebaseHint() != "Rebase needed: base was retargeted after #1 merged" {
 		t.Fatalf("#2 after retarget: %+v, hint %q", st, st.RebaseHint())
@@ -116,14 +116,14 @@ func TestQueueRetargetedAfterMerge(t *testing.T) {
 	q2, f2, _ := clockQueue(t, t.TempDir(), 1, 0)
 	reviewed(t, q2, f2, 0, p1, bpr(2, "h2", "h1", "s1", "s2"), p3)
 	p3.BaseSHA, p3.BaseRef = "h1", "s1"
-	q2.sync([]pullRequest{p1, p3})
+	q2.sync([]pullRequest{p1, p3}, "")
 	if st := q2.statuses()[key(3)]; !st.Retargeted || !st.Outdated || st.RebaseHint() != "Rebase needed: base was retargeted after #2 merged" {
 		t.Fatalf("#3 after retarget onto #1: %+v", st)
 	}
 	idle(t, q2, f2)
 	// the author rebases: a new head clears the hint and requeues as usual
 	p2.HeadSHA = "h2b"
-	q.sync([]pullRequest{p2, p3})
+	q.sync([]pullRequest{p2, p3}, "")
 	st = q.statuses()[key(2)]
 	if st.Retargeted || st.RebaseHint() != "" {
 		t.Fatalf("#2 after rebase: %+v", st)

@@ -40,7 +40,7 @@ func approveSetup(t *testing.T, head string, st func(*job), approved func(contex
 	pr := hpr(1, head)
 	p := newPoller([]string{"o/r"}, (&fakeFetch{prs: map[string][]pullRequest{"o/r": {pr}}}).fetch, noLogin)
 	p.poll(context.Background())
-	q.sync([]pullRequest{pr})
+	q.sync([]pullRequest{pr}, "")
 	if st != nil {
 		st(q.jobs[key(1)])
 		if q.jobs[key(1)].Status == "" { // unknown: the queue forgets the PR

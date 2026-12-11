@@ -50,7 +50,7 @@ func unchanged(cfg config) settingsInput {
 		CodeReviewModel: cfg.Steps.CodeReview.Model, SecurityReviewModel: cfg.Steps.SecurityReview.Model, RiskAssessmentModel: cfg.Steps.RiskAssessment.Model,
 		Reconciliation: cfg.Steps.Reconciliation.Prompt, ReconciliationModel: cfg.Steps.Reconciliation.Model,
 		ArchitecturalReview: cfg.Steps.ArchitecturalReview.Prompt, ArchitecturalReviewModel: cfg.Steps.ArchitecturalReview.Model,
-		Chat: cfg.Steps.Chat.Prompt, ShowDebug: cfg.ShowDebug, AutoReview: cfg.AutoReview, CollectCommentStats: cfg.CollectCommentStats}
+		Chat: cfg.Steps.Chat.Prompt, ShowDebug: cfg.ShowDebug, AutoReview: cfg.AutoReview, ShowOwnPRs: cfg.ShowOwnPRs, CollectCommentStats: cfg.CollectCommentStats}
 }
 
 func decodeJSON(t *testing.T, b []byte) any {
@@ -91,6 +91,7 @@ const handEdited = `{
     "auto_review_max_age": "24h",
     "show_debug": true,
     "auto_review": true,
+    "show_own_prs": true,
     "collect_comment_stats": true,
     "skip": [{"label": "^wip$"}, {"author": "bot"}],
     "my_note": {"keep": [1, 2]},
@@ -457,7 +458,7 @@ func TestSetReposDuringFetch(t *testing.T) {
 		p := newPoller([]string{"a/b"}, b.fetch, noLogin)
 		q := newReviewQueue(0, workflow{}, resultStore{dir: t.TempDir()})
 		var synced []pullRequest
-		p.onPoll = func(s pollSnapshot) { q.sync(s.PRs); synced = append(synced, s.PRs...) }
+		p.onPoll = func(s pollSnapshot) { q.sync(s.PRs, s.Login); synced = append(synced, s.PRs...) }
 		done := make(chan struct{})
 		go func() {
 			p.poll(context.Background())
@@ -481,12 +482,12 @@ func TestSetReposDuringFetch(t *testing.T) {
 func TestSetWorkflowDuringRun(t *testing.T) {
 	q, f := queueFakes(t, 1)
 	g := newFakes()
-	q.sync([]pullRequest{pr(1)})
+	q.sync([]pullRequest{pr(1)}, "")
 	c1 := f.next(t)
 	newWF := q.wf
 	newWF.codeReview = g.step("new code review")
 	q.setWorkflow(newWF)
-	q.sync([]pullRequest{pr(1), pr(2)})
+	q.sync([]pullRequest{pr(1), pr(2)}, "")
 	c1.ret <- nil // the running job ends with the old workflow
 	waitStatus(t, q, 1, statusDone)
 	c2 := g.next(t)
@@ -522,14 +523,14 @@ func TestSaveAndApplyWhilePollAndReviewRun(t *testing.T) {
 		q.setWorkflow(wf)
 	}
 	p.onPoll = func(s pollSnapshot) {
-		q.sync(append(s.PRs, pr(1))) // keeps the running review listed
+		q.sync(append(s.PRs, pr(1)), "") // keeps the running review listed
 		q.prune(s.Fetched, s)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go p.run(ctx)
 	nextFetch(t, b.entered) // the poll is in flight
-	q.sync([]pullRequest{pr(1)})
+	q.sync([]pullRequest{pr(1)}, "")
 	c1 := f.next(t) // the review is in flight
 
 	in := unchanged(h.get())

@@ -30,8 +30,9 @@ type config struct {
 	// SkillsDir is the folder of skills the Claude agent may use, an absolute path after parseConfig; "" is off.
 	SkillsDir    string `json:"skills_dir"`
 	skillsDirRaw string // skills_dir as written in the file, for the Settings page
-	ShowDebug    bool   `json:"show_debug"`  // the Debug page and the collection of JS errors
-	AutoReview   bool   `json:"auto_review"` // false: PRs are reviewed only when the user clicks Run or Re-run
+	ShowDebug    bool   `json:"show_debug"`   // the Debug page and the collection of JS errors
+	AutoReview   bool   `json:"auto_review"`  // false: PRs are reviewed only when the user clicks Run or Re-run
+	ShowOwnPRs   bool   `json:"show_own_prs"` // false: the user's own PRs are not on the dashboard and are reviewed only on demand
 	// CollectCommentStats shows the 👍/👎 usefulness marks on the "What to check" rows.
 	CollectCommentStats bool `json:"collect_comment_stats"`
 }

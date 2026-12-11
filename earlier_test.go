@@ -149,10 +149,10 @@ func TestQueueEarlierSnapshot(t *testing.T) {
 	exists := func() bool { _, err := os.Stat(snap); return err == nil }
 	q, f := queueIn(t, dir, 1)
 	f.findings = []finding{{Severity: "High", File: "a.go", Line: 3, Description: "d"}}
-	q.sync([]pullRequest{hpr(1, "h1")})
+	q.sync([]pullRequest{hpr(1, "h1")}, "")
 	f.next(t).ret <- errors.New("boom")
 	waitStatus(t, q, 1, "failed: code review: boom")
-	q.sync([]pullRequest{hpr(1, "h0")}) // after a failed result: no snapshot
+	q.sync([]pullRequest{hpr(1, "h0")}, "") // after a failed result: no snapshot
 	f.next(t).ret <- nil
 	waitStatus(t, q, 1, statusDone)
 	q.rerun(key(1)) // same commit, no older snapshot: none written, nothing resolved
@@ -161,14 +161,14 @@ func TestQueueEarlierSnapshot(t *testing.T) {
 	if exists() || q.statuses()[key(1)].Resolved != nil {
 		t.Fatalf("snapshot after a failed result or a same-commit Re-run")
 	}
-	q.sync([]pullRequest{hpr(1, "h2")}) // new commit: queued with a snapshot of the h0 result
-	f.next(t)                           // left running; the restart drops it
+	q.sync([]pullRequest{hpr(1, "h2")}, "") // new commit: queued with a snapshot of the h0 result
+	f.next(t)                               // left running; the restart drops it
 	if !exists() {
 		t.Fatal("no snapshot on a new commit")
 	}
 
 	q2, f2 := queueIn(t, dir, 1) // restart while queued: the run reads the file
-	q2.sync([]pullRequest{hpr(1, "h2")})
+	q2.sync([]pullRequest{hpr(1, "h2")}, "")
 	f2.next(t).ret <- nil // no current items: every earlier item is resolved
 	waitStatus(t, q2, 1, statusDone)
 	want := []earlierItem{{ID: "f0", Commit: "h0", Step: "code review", Severity: "High", File: "a.go", Line: 3, Title: "d", Text: "d"}}
@@ -178,7 +178,7 @@ func TestQueueEarlierSnapshot(t *testing.T) {
 	before := readFile(t, snap)
 
 	q3, f3 := queueIn(t, dir, 1) // restart after done: resolved comes from the result file
-	q3.sync([]pullRequest{hpr(1, "h2")})
+	q3.sync([]pullRequest{hpr(1, "h2")}, "")
 	if got := q3.statuses()[key(1)].Resolved; !reflect.DeepEqual(got, want) {
 		t.Fatalf("restored resolved %+v", got)
 	}

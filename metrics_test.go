@@ -311,7 +311,7 @@ func TestQueueMetrics(t *testing.T) {
 		waitStatus(t, q, 1, statusDone)
 		return q.statuses()[key(1)].Metrics
 	}
-	q.sync([]pullRequest{hpr(1, "a")})
+	q.sync([]pullRequest{hpr(1, "a")}, "")
 	m1 := run(q, f)
 	if m1.Attempt != 1 || m1.RunID == "" || m1.QueuedAt.IsZero() || m1.StartedAt.Before(m1.QueuedAt) {
 		t.Fatalf("first run = %s", js(m1))
@@ -323,7 +323,7 @@ func TestQueueMetrics(t *testing.T) {
 	}
 
 	q2, f2 := queueIn(t, dir, 1) // a restart
-	q2.sync([]pullRequest{hpr(1, "a")})
+	q2.sync([]pullRequest{hpr(1, "a")}, "")
 	if m := q2.statuses()[key(1)].Metrics; m == nil || m.RunID != m2.RunID {
 		t.Fatalf("restored = %s", js(m))
 	}
@@ -331,7 +331,7 @@ func TestQueueMetrics(t *testing.T) {
 	if m := run(q2, f2); m.Attempt != 3 {
 		t.Fatalf("re-run after restart = %s", js(m))
 	}
-	q2.sync([]pullRequest{hpr(1, "b")}) // a new head
+	q2.sync([]pullRequest{hpr(1, "b")}, "") // a new head
 	if m := run(q2, f2); m.Attempt != 1 {
 		t.Fatalf("new head = %s", js(m))
 	}
@@ -344,7 +344,7 @@ func TestQueueOldFileWithoutMetrics(t *testing.T) {
 	os.WriteFile(q.store.file(key(1)), []byte(`{"repo":"o/r","number":1,"head_sha":"a","status":"done","summary":"","findings":[],`+
 		`"risk":"Low","recommendation":"automated review is sufficient","rationale":["r"],"points_of_interest":[],`+
 		`"finished_at":"2026-11-01T00:00:00Z","threshold":"High","threshold_source":"default","sensitive_areas":[],"sensitive_areas_source":"default"}`), 0600)
-	q.sync([]pullRequest{hpr(1, "a")})
+	q.sync([]pullRequest{hpr(1, "a")}, "")
 	if st := q.statuses()[key(1)]; st.Status != statusDone || st.Metrics != nil {
 		t.Fatalf("restored = %+v", st)
 	}
