@@ -58,6 +58,10 @@ Re-run (the button reads **Run** / **Run review** until the PR has a done result
 
 PRs requesting your review come first, ready PRs before drafts, then human review required (High risk first), failed, automated review is sufficient, waiting for a first review, on demand and skipped; the oldest PR comes first inside each group. A row moves only when something shown in it changes for good: the ⭐, `draft`, a new review result, skipped or on demand. Starting or rerunning a review does not move it: while a review reruns, the row stays in place with a `queued` or `running` badge and no risk meter, and moves only if the new result differs.
 
+### Stacked pull requests
+
+A PR is **stacked** when its base branch is the head branch of another open PR in the same repository (A ← B ← C); a PR from a fork is never a base. The PRs of a stack stay together in stack order, bottom first, at the place of the stack's highest-sorting PR. Each row has a rail on its left and a `Stack k/n` chip; an upper PR also shows `review after #M` while the PR below it (#M) has no done review. When two PRs share a base PR, each is its own chain under it, and the shared PR is listed in the chain of its lowest-numbered child. Filters still apply inside a stack: a hidden PR is simply missing, and the `k/n` chips of the others show the gap. The details page of a stacked PR has a **Stack** panel listing the chain in order with links, each PR's review status, and the current PR marked.
+
 ### Dashboard filters
 
 Hide skipped is on by default, so skipped PRs are hidden and the line above the table shows how many are hidden. Turn it off in the filter bar or with the `Hide skipped ×` chip. Refreshes and other filter changes keep your choice; `Clear filters` turns Hide skipped back on.

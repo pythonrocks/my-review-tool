@@ -72,6 +72,12 @@
 {{if .Approved}}<p class="alert alert-success"><span>You approved commit <code class="sha">{{short .PR.HeadSHA}}</code>.</span></p>
 {{end}}{{with .ApprovedError}}<p class="alert alert-warning"><span>Could not check your approvals on GitHub: {{.}}</span></p>
 {{end}}{{with .ThreadsError}}<p class="alert alert-warning"><span>Could not load GitHub discussions: {{.}}</span></p>
+{{end}}{{with .Stack}}<section class="panel stack-panel" aria-labelledby="stack-title">
+<h2 id="stack-title">Stack</h2>
+<ol class="stack-members">
+{{range .}}<li{{if .Current}} aria-current="true" class="current"{{end}}><a id="stack-{{.PR.Number}}" href="/pr/{{.PR.Repo}}/{{.PR.Number}}"><span class="num">#{{.PR.Number}}</span>{{.PR.Title}}</a> <span class="badge {{statusClass .Review}}">{{or (status .Review) "not queued"}}</span>{{if .Current}} <span class="muted">(this pull request)</span>{{end}}</li>
+{{end}}</ol>
+</section>
 {{end}}<nav class="view-tabs">
 <a href="?view=list"{{if eq .View "list"}} aria-current="page"{{end}}>What to check <span class="pill pill-quiet">{{len .Items}}</span></a>
 <a href="?view=diff"{{if eq .View "diff"}} aria-current="page"{{end}}>Diff</a>
