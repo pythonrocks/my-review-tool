@@ -2,7 +2,12 @@ package main
 
 import (
 	"cmp"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // stackInfo is a PR's place in a stack of PRs: a PR's parent is the open PR in the same repository whose head branch is its base branch.
@@ -126,4 +131,67 @@ func groupStacks(prs []pullRequest, st map[string]stackInfo) []pullRequest {
 		}
 	}
 	return out
+}
+
+// lowerDiffs fetches the diff of each member below s.Pos with diff and writes it to <tmp>/stack/<number>.diff,
+// cut at maxDiff. It returns the written diffs by PR number. A failed fetch is logged and left out: it never fails the review.
+func lowerDiffs(ctx context.Context, s stackInfo, tmp string, diff func(ctx context.Context, repo string, number int) ([]byte, error)) (map[int]string, error) {
+	if s.Pos < 2 {
+		return nil, nil
+	}
+	dir := filepath.Join(tmp, "stack")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	out := map[int]string{}
+	for _, m := range s.Members[:s.Pos-1] {
+		d, err := diff(ctx, m.Repo, m.Number)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s#%d: diff of lower stack PR #%d unavailable: %v\n", m.Repo, s.Members[s.Pos-1].Number, m.Number, err)
+			continue
+		}
+		if len(d) > maxDiff {
+			d = append(d[:maxDiff:maxDiff], "\n"+diffCutMarker+"\n"...)
+		}
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.diff", m.Number)), d, 0o600); err != nil {
+			return nil, err
+		}
+		out[m.Number] = string(d)
+	}
+	return out, nil
+}
+
+// stackBlock is the `## Stack` block of the agent input for a PR at s, with the lower diffs lowerDiffs wrote under tmp;
+// "" when the PR is not in a stack.
+func stackBlock(s stackInfo, tmp string, diffs map[int]string) string {
+	if s.Pos == 0 {
+		return ""
+	}
+	pr := s.Members[s.Pos-1]
+	var b strings.Builder
+	fmt.Fprintf(&b, "## Stack\nThis PR is #%d, position %d of %d in a stack.", pr.Number, s.Pos, len(s.Members))
+	if s.Pos > 1 {
+		fmt.Fprintf(&b, " Its base branch is the head branch of #%d.", s.Members[s.Pos-2].Number)
+	}
+	b.WriteString("\nMembers, bottom first:\n")
+	for i, m := range s.Members {
+		fmt.Fprintf(&b, "- #%d %s", m.Number, m.Title)
+		if i == s.Pos-1 {
+			b.WriteString(" (this PR)")
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("Review only this PR's changes, its diff. Code from lower PRs is context, not under review: " +
+		"do not report problems in lines that only lower PRs changed.\n")
+	if s.Pos > 1 {
+		b.WriteString("The lower PRs' diffs, to tell their changes from this PR's:\n")
+		for _, m := range s.Members[:s.Pos-1] {
+			if _, ok := diffs[m.Number]; ok {
+				fmt.Fprintf(&b, "- #%d: %s\n", m.Number, filepath.Join(tmp, "stack", fmt.Sprintf("%d.diff", m.Number)))
+			} else {
+				fmt.Fprintf(&b, "- #%d: unavailable\n", m.Number)
+			}
+		}
+	}
+	return b.String()
 }

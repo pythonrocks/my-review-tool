@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	maxCheckout = 500 << 20 // extracted bytes
-	maxDiff     = 256 << 10
-	maxBody     = 16 << 10 // bytes kept of the PR description
+	maxCheckout   = 500 << 20 // extracted bytes
+	maxDiff       = 256 << 10
+	maxBody       = 16 << 10           // bytes kept of the PR description
+	diffCutMarker = "[cut at 256 KiB]" // ends a lower stack PR's diff cut at maxDiff
 
 	// Base branch docs caps.
 	maxDocFiles   = 30
@@ -38,10 +39,13 @@ var (
 )
 
 // workspace is what prepare hands to the review steps: the checkout of the head commit, the per-run temp dir,
-// the PR diff, the PR description and the base branch docs block. The workflow adds the run's policy.
+// the PR diff, the PR description and the base branch docs block. The workflow adds the run's policy
+// and, for a stacked PR, the `## Stack` block and the lower PRs' diffs.
 type workspace struct {
 	Dir, Tmp, Diff, Description, BaseDocs string
 	Policy                                effectivePolicy
+	Stack                                 string         // the `## Stack` block; "" when the PR is not in a stack
+	LowerDiffs                            map[int]string // by PR number, the diffs of the lower stack PRs that could be fetched
 }
 
 // treeEntry is one entry of `gh api repos/<repo>/git/trees/<sha>?recursive=1`.
