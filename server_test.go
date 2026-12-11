@@ -419,7 +419,7 @@ func TestIndexReviewColumn(t *testing.T) {
 		q.jobs[prKey(pullRequest{Repo: "a/b", Number: n})].riskDecision = riskDecision{Recommendation: recHuman, Risk: "Medium"}
 	}
 	for i, want := range []string{`<span class="badge status-queued">queued</span>`, `<span class="badge status-running">running</span>`,
-		ind("Review done: 0 critical, 0 high, 0 medium, 0 low", `<span class="dot zero">0</span><span class="dot zero">0</span><span class="dot zero">0</span><span class="dot zero">0</span>`), `<span class="badge status-failed">failed: code review: exit &lt;1&gt;</span>`,
+		ind("Review done: 0 critical, 0 high, 0 medium, 0 low", `<span class="dot zero">0</span><span class="dot zero">0</span><span class="dot zero">0</span><span class="dot zero">0</span>`), ind("failed: code review: exit &lt;1&gt;", `<span class="badge status-failed">⚠</span>`),
 		`<span class="badge status-not-queued">not queued</span>`} {
 		risk, rec, caption := "", "", "Run" // a failed first run, queued, running or not queued: nothing reviewed yet
 		if i == 2 {
@@ -924,7 +924,10 @@ func TestIndexOutdatedPrefix(t *testing.T) {
 	}
 	body := serve(cfg, "myreview.json", p, q, localReq(http.MethodGet, "/", "")).Body.String()
 	mustContain(t, body, "<td>"+ind("Outdated: review done: 0 critical, 0 high, 0 medium, 0 low", `<span class="badge plain">outdated</span><span class="dot zero">0</span><span class="dot zero">0</span><span class="dot zero">0</span><span class="dot zero">0</span>`)+"</td><td>"+ind("Risk: Medium", `<span class="meter risk-medium"></span>`)+"</td><td>"+ind("Human review required", `<span class="rec rec-human"></span>`)+"</td>",
-		`<td><span class="badge status-failed">outdated: failed: code review: exit &lt;1&gt;</span></td><td></td><td></td>`)
+		"<td>"+ind("outdated: failed: code review: exit &lt;1&gt;", `<span class="badge plain">outdated</span><span class="badge status-failed">⚠</span>`)+"</td><td></td><td></td>")
+	if strings.Contains(body, ">failed: code review") || strings.Contains(body, ">outdated: failed") {
+		t.Errorf("failed reason is visible text, want it only in attributes:\n%s", body)
+	}
 }
 
 func TestDetailsOutdated(t *testing.T) {
