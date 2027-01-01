@@ -41,6 +41,7 @@ type earlierMatch struct {
 // reconciliationItem is one listed item (a checkItems row) as the reconciliation agent sees it.
 type reconciliationItem struct {
 	ID               string   `json:"id"`
+	No               int      `json:"no,omitempty"` // the list number; set for the chat only, so the reconciliation input has none
 	Step             string   `json:"step"`
 	Severity         string   `json:"severity,omitempty"` // findings only
 	File             string   `json:"file"`
@@ -49,7 +50,6 @@ type reconciliationItem struct {
 	Description      string   `json:"description"`
 	SuggestedComment string   `json:"suggested_comment"`
 	Tags             []string `json:"tags"`
-	No               int      `json:"-"` // the list number; not sent to the agent
 }
 
 type location struct {

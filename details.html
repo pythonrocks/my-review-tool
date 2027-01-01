@@ -180,7 +180,7 @@
 {{define "comment-added"}}{{template "line-comment" .Item}}{{template "submit-count" .Details}}{{end}}
 {{define "inline-error"}}<div class="inline"><p class="alert alert-error" role="alert"><span>{{.}}</span></p></div>
 {{end}}
-{{define "point-summary"}}<summary class="point-toggle"><span class="point-no">{{.No}}</span><span class="point-kind">{{with .Finding.Severity}}<span class="badge sev-{{lower .}}">{{.}}</span>{{range $.Finding.Tags}}<span class="badge plain tag">{{.}}</span>{{end}}{{else}}<span class="badge plain kind-point">Point</span>{{end}}</span><span class="point-title" title="{{.Title}}">{{.Title}}</span><span class="point-loc" title="{{.File}}{{if .Line}}:{{.Line}}{{end}}"><span>{{.File}}</span>{{if .Line}}<span>:{{.Line}}</span>{{end}}</span>{{if .OutsideDiff}}<span class="badge plain" title="GitHub cannot post this comment inline on a line outside the pull request's diff, so it goes into the review body.">outside diff</span>{{end}}<span class="point-meta">{{template "thread-mark" .}}{{template "review-mark" .}}{{template "state" .}}</span><span class="chev"></span></summary>{{end}}
+{{define "point-summary"}}<summary class="point-toggle"><span class="point-no">#{{.No}}</span><span class="point-kind">{{with .Finding.Severity}}<span class="badge sev-{{lower .}}">{{.}}</span>{{range $.Finding.Tags}}<span class="badge plain tag">{{.}}</span>{{end}}{{else}}<span class="badge plain kind-point">Point</span>{{end}}</span><span class="point-title" title="{{.Title}}">{{.Title}}</span><span class="point-loc" title="{{.File}}{{if .Line}}:{{.Line}}{{end}}"><span>{{.File}}</span>{{if .Line}}<span>:{{.Line}}</span>{{end}}</span>{{if .OutsideDiff}}<span class="badge plain" title="GitHub cannot post this comment inline on a line outside the pull request's diff, so it goes into the review body.">outside diff</span>{{end}}<span class="point-meta">{{template "thread-mark" .}}{{template "review-mark" .}}{{template "state" .}}</span><span class="chev"></span></summary>{{end}}
 {{define "thread-mark"}}{{with .OpenComments}}<span class="thread-mark" title="Open conversation on this line">{{.}}</span>{{end}}{{end}}
 {{define "threads"}}{{range .}}{{template "thread-entry" .}}{{end}}{{end}}
 {{define "thread-entry"}}{{if .T.Resolved}}<details class="resolved-thread"{{if .Focus}} open{{end}}><summary>Resolved conversation</summary>
@@ -292,7 +292,7 @@
 <label class="confirm"><input type="checkbox" id="files-with-points"> Files with points only</label>
 {{template "file-tree" .Diff.Tree}}{{with .Diff.Other}}<a href="#file-other" title="Files not in the diff"><span class="fname">Other files</span><span class="pill pill-quiet">{{$.Diff.OtherN}}</span></a>
 {{end}}{{with .Diff.Points}}<span class="label">Points</span>
-{{range .}}<a href="#d-{{.ID}}"><span class="point-no">{{.No}}</span> <span class="point-title">{{.Title}}</span>{{template "review-mark" .}}</a>
+{{range .}}<a href="#d-{{.ID}}"><span class="point-no">#{{.No}}</span> <span class="point-title">{{.Title}}</span>{{template "review-mark" .}}</a>
 {{end}}{{end}}</aside>
 <div class="diff-files">
 {{range $f := .Diff.Files}}<section class="diff-file" id="file-{{.Index}}">

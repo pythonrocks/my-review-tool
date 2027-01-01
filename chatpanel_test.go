@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -322,15 +323,39 @@ func TestChatTurnIssueLine(t *testing.T) {
 	}
 }
 
-// chatItems carries the list number, but the agent's JSON does not.
+// chatItems carries the list number, and the agent's JSON has it as "no"; checked marks do not renumber.
 func TestChatItemsNo(t *testing.T) {
-	items := chatItems(chatStatus())
+	st := chatStatus()
+	items := chatItems(st)
+	if len(items) == 0 {
+		t.Fatal("no items")
+	}
+	first := chatFirstInput("P", chatPR, st, workspace{}, items, "")
 	for i, it := range items {
 		if it.No != i+1 {
 			t.Errorf("item %d (%s): No = %d, want %d", i, it.ID, it.No, i+1)
 		}
+		no := fmt.Sprintf(`"no":%d`, i+1)
+		if out := chatQuestion(it, "q"); !strings.Contains(out, no) {
+			t.Errorf("chatQuestion(%s) has no %s: %s", it.ID, no, out)
+		}
+		if !strings.Contains(first, no) {
+			t.Errorf("chatFirstInput has no %s", no)
+		}
 	}
-	if out := chatQuestion(items[0], "q"); strings.Contains(out, `"No"`) {
-		t.Errorf("chatQuestion sends No: %s", out)
+	checked := checkItems(newReport("", 0, st), st, pendingPR{Checked: []pendingCheck{{items[0].ID, items[0].File, items[0].Line, items[0].Description}}})
+	again := chatItems(st)
+	for i, it := range items {
+		if again[i].ID != it.ID || again[i].No != it.No || checked[i].ID != it.ID || checked[i].No != it.No {
+			t.Errorf("row %d: %s/%d, again %s/%d, with checks %s/%d", i, it.ID, it.No, again[i].ID, again[i].No, checked[i].ID, checked[i].No)
+		}
+	}
+}
+
+// The reconciliation input never carries the chat's list number.
+func TestReconciliationInputNoNumber(t *testing.T) {
+	out := reconciliationInput("P", chatPR, "abc", "DESC", "", "DIFF", reconciliationItems(chatStatus()), nil)
+	if !strings.Contains(out, `"id":"f0"`) || strings.Contains(out, `"no"`) {
+		t.Errorf("reconciliation input has a \"no\" key or no items:\n%s", out)
 	}
 }
