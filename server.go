@@ -231,6 +231,8 @@ type checkItem struct {
 	// A merge group's row (g<index in Review.Groups>): the group, and its members' rows in list order.
 	Group  *mergeGroup
 	Merged []checkItem
+	// The validation verdict: on a Validated issues row its own, in All findings its own or its group's; nil without one.
+	Validation *validatedIssue
 	// OutsideDiff: GitHub cannot post the row's comment inline at File:Line of the reviewed commit (not persisted).
 	OutsideDiff bool
 	OOB         bool // the checkbox renders as an out-of-band swap (the first open's auto-check)
@@ -290,9 +292,9 @@ func withThreads(items, list []checkItem, threads []reviewThread, repo string, n
 	}
 }
 
-// pageView is the details page view named by v: "list" (the default), "diff" or "conversations".
+// pageView is the details page view named by v: "list" (the default), "all", "diff" or "conversations".
 func pageView(v string) string {
-	if v == "diff" || v == "conversations" {
+	if v == "diff" || v == "conversations" || v == "all" {
 		return v
 	}
 	return "list"
@@ -425,10 +427,71 @@ func mergedItems(r report, st jobStatus, rows []checkItem) []checkItem {
 	return append(findings, points...)
 }
 
-// checkItems is the "What to check" list: listedItems with merge groups in place of their members,
-// numbered from 1, with the pending review p.
+// verdictOf is st's validation verdict of the row id, or nil.
+func verdictOf(st jobStatus, id string) *validatedIssue {
+	if i := slices.IndexFunc(st.Validation, func(v validatedIssue) bool { return v.ID == id }); i >= 0 {
+		v := st.Validation[i]
+		return &v
+	}
+	return nil
+}
+
+// validated is the row it with st's verdict of it: the rewritten text and comment and the revised severity;
+// false for an invalid issue. A row without a verdict is unchanged.
+func validated(st jobStatus, it checkItem) (checkItem, bool) {
+	v := verdictOf(st, it.ID)
+	if v == nil {
+		return it, true
+	}
+	if v.Verdict == "invalid" {
+		return it, false
+	}
+	it.Text, it.Comment, it.Validation = v.Description, v.SuggestedComment, v
+	it.Finding.Severity = cmp.Or(v.Severity, it.Finding.Severity)
+	return it, true
+}
+
+// validatedItems are the merged rows without the invalid issues, the others rewritten (validated) and sorted again
+// by their revised severity; points stay last, unchanged.
+func validatedItems(st jobStatus, rows []checkItem) []checkItem {
+	if st.Validation == nil {
+		return rows
+	}
+	var out []checkItem
+	for _, it := range rows {
+		if it, ok := validated(st, it); ok {
+			out = append(out, it)
+		}
+	}
+	n := slices.IndexFunc(out, func(it checkItem) bool { return it.Finding.Severity == "" })
+	if n < 0 {
+		n = len(out)
+	}
+	slices.SortStableFunc(out[:n], func(a, b checkItem) int { return compareFindings(a.Finding.taggedFinding, b.Finding.taggedFinding) })
+	return out
+}
+
+// allItems is the read-only All findings list: listedItems with their original text, each finding with its own
+// verdict or, for a group member, its group's; points have none.
+func allItems(r report, st jobStatus) []checkItem {
+	items := listedItems(r, st)
+	for i := range items {
+		if items[i].Finding.Severity == "" {
+			continue
+		}
+		id := items[i].ID
+		if g := slices.IndexFunc(st.Groups, func(g mergeGroup) bool { return slices.Contains(g.Members, id) }); g >= 0 {
+			id = fmt.Sprintf("g%d", g)
+		}
+		items[i].Validation = verdictOf(st, id)
+	}
+	return items
+}
+
+// checkItems is the "What to check" list (Validated issues): listedItems with merge groups in place of their
+// members and the validation applied (validatedItems), numbered from 1, with the pending review p.
 func checkItems(r report, st jobStatus, p pendingPR) []checkItem {
-	items := mergedItems(r, st, listedItems(r, st))
+	items := validatedItems(st, mergedItems(r, st, listedItems(r, st)))
 	for i := range items {
 		items[i].No = i + 1
 		items[i] = withPending(items[i], p, st.HeadSHA)
@@ -497,11 +560,11 @@ func lookupItem(r report, st jobStatus, p pendingPR, id string) (checkItem, bool
 	}
 	switch {
 	case id[0] == 'f' && i < len(st.Findings):
-		return findingItem(r, reportFinding{st.Findings[i], i}), true
+		return validated(st, findingItem(r, reportFinding{st.Findings[i], i}))
 	case id[0] == 'p' && i < len(st.Points):
 		return pointItem(r, i, st.Points[i]), true
 	case id[0] == 'g' && i < len(st.Groups):
-		return groupItem(r, st, i, listedItems(r, st)), true
+		return validated(st, groupItem(r, st, i, listedItems(r, st)))
 	}
 	return checkItem{}, false
 }
@@ -650,10 +713,11 @@ type detailsData struct {
 	Login         string    // active gh login from the poll; empty until known
 	Review        jobStatus // zero when the queue does not know the PR yet
 	QuietPeriod   time.Duration
-	AutoReview    bool   // auto_review: the outdated alert says the new commits wait for Re-run review when off
-	OwnHeld       bool   // own PR with show_own_prs off: never re-queued automatically, so the alert says Re-run review
-	View          string // "list", "diff" or "conversations"
-	TabOpen       int    // the unresolved GitHub threads, for the Conversations tab's pill
+	AutoReview    bool        // auto_review: the outdated alert says the new commits wait for Re-run review when off
+	OwnHeld       bool        // own PR with show_own_prs off: never re-queued automatically, so the alert says Re-run review
+	View          string      // "list", "all", "diff" or "conversations"
+	All           []checkItem // the All findings tab (allItems); nil for a result without validation
+	TabOpen       int         // the unresolved GitHub threads, for the Conversations tab's pill
 	Conversations conversationsView
 	Items         []checkItem
 	Comments      []checkItem   // your line comments of the reviewed commit: not counted as points
@@ -1588,6 +1652,12 @@ func newHandler(ch *configHolder, p *poller, q *reviewQueue,
 			}
 		}
 		d.View = pageView(r.URL.Query().Get("view"))
+		if known && st.Status == statusDone && st.Validation != nil {
+			d.All = allItems(newReport(pr.Repo, pr.Number, st), st)
+		}
+		if d.View == "all" && d.All == nil {
+			d.View = "list" // the tab exists only for a validated result
+		}
 		if d.View == "conversations" {
 			d.Conversations = conversationsView{Comments: tl.Comments, More: tl.More, Placed: placed,
 				Reply: generalReplyView{Repo: pr.Repo, Number: pr.Number, Reply: pend.GeneralReply, Text: pend.GeneralReply}}
