@@ -62,6 +62,8 @@ var funcs = template.FuncMap{
 	"recLabel":      func(rec string) string { return strings.ToUpper(rec[:1]) + rec[1:] },
 	"pathEscape":    pathEscape,
 	"approvals":     approvalsView,
+	"ci":            ciView,
+	"ciSymbol":      func(state string) string { return ciSymbols[state] },
 	"join":          strings.Join,
 	"has":           slices.Contains[[]string, string],
 	"short":         shortSHA,
@@ -917,6 +919,43 @@ var reviewStates = map[string]string{"APPROVE": "APPROVED", "REQUEST_CHANGES": "
 
 // myStatus is my indicator's symbol and label per review state.
 var myStatus = map[string][2]string{"APPROVED": {"✅", "Approved by me"}, "CHANGES_REQUESTED": {"⛔", "Changes requested by me"}, "COMMENTED": {"💬", "Commented by me"}}
+
+// ciInd is a CI indicator: State is passing, failing, pending or none for a PR, or a check state for one check.
+type ciInd struct{ State, Symbol, Label, Class string }
+
+// ciSymbols gives each PR and check state its symbol; shape differs as well as colour.
+var ciSymbols = map[string]string{"passing": "✓", "pass": "✓", "failing": "✕", "fail": "✕", "pending": "●", "neutral": "–"}
+
+// ciView is a PR's overall CI state: failing if any check fails, else pending if any is pending, else passing
+// if it has a check, else none.
+func ciView(pr pullRequest) ciInd {
+	var failing, pending []string
+	for _, c := range pr.Checks {
+		switch c.State {
+		case "fail":
+			failing = append(failing, c.Name)
+		case "pending":
+			pending = append(pending, c.Name)
+		}
+	}
+	var state, label string
+	switch {
+	case len(failing) > 0:
+		state, label = "failing", "CI failing: "+strings.Join(failing, ", ")
+		if len(pending) > 0 {
+			label += "; pending: " + strings.Join(pending, ", ")
+		}
+	case len(pending) > 0:
+		state, label = "pending", "CI pending: "+strings.Join(pending, ", ")
+	case len(pr.Checks) == 1:
+		state, label = "passing", "CI passing: 1 check"
+	case len(pr.Checks) > 1:
+		state, label = "passing", fmt.Sprintf("CI passing: %d checks", len(pr.Checks))
+	default:
+		return ciInd{"none", "", "No CI checks", ""}
+	}
+	return ciInd{state, ciSymbols[state], label, "ci-" + state}
+}
 
 // approvalsView splits pr.Reviews by login (case-insensitive); with no login known every approval is others'.
 func approvalsView(pr pullRequest, login string) approvalSummary {

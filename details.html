@@ -25,6 +25,7 @@
 {{end}}{{end}}{{template "commits" (commits .PR.Repo (reviewed .Review) .PR.HeadSHA)}}
 <li><span class="badge {{statusClass .Review}}">{{if eq .Review.Status "done"}}{{if .Review.Outdated}}outdated: {{end}}done{{else}}{{or (status .Review) "not queued"}}{{end}}</span></li>
 <li>Status <strong>{{(approvals .PR .Login).Text}}</strong></li>
+<li>CI <strong>{{with ci .PR}}{{if eq .State "none"}}no checks{{else}}<span class="ind" role="img" aria-label="{{.Label}}" title="{{.Label}}"><span class="ci {{.Class}}">{{.Symbol}}</span></span> {{.State}}{{end}}{{end}}</strong></li>
 </ul>
 </div>
 <div class="pr-actions">
@@ -32,7 +33,10 @@
 {{if ne .Review.Status "skipped"}}<form method="post" action="/rerun" hx-post="/rerun" hx-swap="none" class="page-action"><input type="hidden" name="repo" value="{{.PR.Repo}}"><input type="hidden" name="number" value="{{.PR.Number}}"><input type="hidden" name="from" value="details"><button class="btn-sm btn-quiet">{{if hasDoneReview .Review}}Re-run review{{else}}Run review{{end}}</button></form>
 {{end}}</div>
 </div>
-<div id="update-slot" role="status" hx-get="/pr/{{.PR.Repo}}/{{.PR.Number}}/status?results={{.Results}}&amp;head={{.PR.HeadSHA}}&amp;reviewed={{reviewed .Review}}&amp;view={{.View}}" hx-trigger="every 15s" hx-swap="innerHTML"></div>
+{{with .PR.Checks}}<ul class="ci-checks">
+{{range .}}<li><span class="ind" role="img" aria-label="{{.Name}}: {{.State}}" title="{{.Name}}: {{.State}}"><span class="ci ci-{{.State}}">{{ciSymbol .State}}</span></span> {{if .URL}}<a href="{{.URL}}">{{.Name}}</a>{{else}}{{.Name}}{{end}} {{.State}}</li>
+{{end}}</ul>
+{{end}}<div id="update-slot" role="status" hx-get="/pr/{{.PR.Repo}}/{{.PR.Number}}/status?results={{.Results}}&amp;head={{.PR.HeadSHA}}&amp;reviewed={{reviewed .Review}}&amp;view={{.View}}" hx-trigger="every 15s" hx-swap="innerHTML"></div>
 {{with .Review.RebaseHint}}<p class="alert alert-warning" id="rebase-hint"><span>{{.}}. Its diff includes the merged pull request's changes until it is rebased, so it is not reviewed again automatically until new commits arrive.</span></p>
 {{else}}{{if .Review.Outdated}}<p class="alert alert-warning"><span>{{if eq .Review.HeadSHA .PR.HeadSHA}}These results are for base <code class="sha">{{short .Review.BaseSHA}}</code>; a lower pull request in the stack changed and the base is now at <code class="sha">{{short .PR.BaseSHA}}</code>.{{else}}These results are for commit <code class="sha">{{short .Review.HeadSHA}}</code>; the pull request is now at <code class="sha">{{short .PR.HeadSHA}}</code>.{{end}} {{if .PR.Draft}}Draft: click Re-run review to review the new commits.{{else if not .AutoReview}}Automatic reviews are off: click Re-run review to review the new commits.{{else if .OwnHeld}}Your own pull requests are not reviewed automatically: click Re-run review to review the new commits.{{else}}A new review is queued {{.QuietPeriod}} after the last push.{{end}}</span></p>
 {{end}}{{end}}{{with .Submitted}}<p class="alert alert-success" role="status"><span>{{.}}</span></p>
