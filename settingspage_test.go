@@ -42,6 +42,7 @@ func TestSettingsPageShowsHandEditedConfig(t *testing.T) {
 		"Code review uses codex, Security review uses claude, Architectural review uses claude, Risk assessment uses claude",
 		"my &lt;review&gt; prompt", html.EscapeString(securityReviewPrompt)[:200], `name="prompt_risk_assessment"`,
 		`name="prompt_reconciliation"`, `hx-get="/settings/prompt-default?step=reconciliation"`, html.EscapeString(reconciliationPrompt)[:200],
+		`name="prompt_validation"`, `hx-get="/settings/prompt-default?step=validation"`, html.EscapeString(validationPrompt)[:200], `name="model_validation"`,
 		`id="tab-chat"`, `name="prompt_chat"`, `hx-get="/settings/prompt-default?step=chat"`, html.EscapeString(chatPrompt)[:200],
 		`hx-get="/settings/status/gh" hx-trigger="load"`, `<h2 id="repos-h" tabindex="-1">`, `hx-get="/settings/status/codex" hx-trigger="load"`,
 		`hx-get="/settings/prompt-default?step=code_review"`, `<button id="save">Save</button>`, "need a restart")
@@ -219,7 +220,7 @@ func TestSettingsStatus(t *testing.T) {
 
 func TestSettingsPromptDefault(t *testing.T) {
 	h := newConfigHolder(defaultConfig(), "myreview.json")
-	for step, prompt := range map[string]string{"risk_assessment": riskPrompt, "reconciliation": reconciliationPrompt,
+	for step, prompt := range map[string]string{"risk_assessment": riskPrompt, "reconciliation": reconciliationPrompt, "validation": validationPrompt,
 		"architectural_review": architecturalReviewPrompt} {
 		rec := settingsReq(t, h, localReq(http.MethodGet, "/settings/prompt-default?step="+step, ""))
 		want := `<textarea id="prompt-` + step + `" name="prompt_` + step + `" rows="16" spellcheck="false">` + "\n" + html.EscapeString(prompt) + "</textarea>"
@@ -578,6 +579,33 @@ func TestSettingsSaveAutoReview(t *testing.T) {
 	}
 	if cfg, err := loadConfig(path); err != nil || cfg.AutoReview { // what the app reads after a restart
 		t.Errorf("reloaded auto_review = %v, err %v", cfg.AutoReview, err)
+	}
+}
+
+func TestSettingsSaveValidateIssues(t *testing.T) {
+	path := writeConfig(t, `{"repositories": ["a/b"], "my_note": "keep"}`)
+	h, _ := holderFor(t, path)
+	if body := settingsReq(t, h, localReq(http.MethodGet, "/settings", "")).Body.String(); !strings.Contains(body,
+		`<input type="checkbox" name="validate_issues" value="1" aria-describedby="validate-hint" checked><span>Validate issues</span>`) {
+		t.Error("Validate issues checkbox missing or unchecked")
+	}
+	v := settingsForm(h.get(), "", "a/b")
+	v.Del("validate_issues")
+	v.Set("prompt_validation", "Check.")
+	v.Set("model_validation", "sonnet")
+	if rec := postSettings(t, h, v, true, appOrigin); rec.Header().Get("HX-Redirect") != "/" {
+		t.Fatalf("Save: %d %s", rec.Code, rec.Body)
+	}
+	saved := readFile(t, path)
+	cfg, err := loadConfig(path)
+	if err != nil || cfg.ValidateIssues || !strings.Contains(saved, `"validate_issues": false`) || !strings.Contains(saved, `"my_note": "keep"`) ||
+		cfg.Steps.Validation.Prompt != "Check." || cfg.Steps.Validation.Model != "sonnet" || cfg.Steps.Validation.Agent != "claude" {
+		t.Errorf("reloaded %+v, err %v, saved %s", cfg.Steps.Validation, err, saved)
+	}
+	v.Set("validate_issues", "1")
+	postSettings(t, h, v, true, appOrigin)
+	if cfg, err := loadConfig(path); err != nil || !cfg.ValidateIssues {
+		t.Errorf("checking did not turn it on: %v", err)
 	}
 }
 
