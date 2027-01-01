@@ -34,7 +34,18 @@ type pullRequest struct {
 	Additions, Deletions, ChangedFiles int
 	HasSize                            bool       // Additions and Deletions came from GitHub; false means show no size
 	Reviews                            []approval // one per user, sorted by login, case-insensitive
+	Checks                             []check    // CI checks in gh order
 }
+
+// check is one CI check of a pull request: State is pass, fail, pending or neutral; URL may be empty.
+type check struct{ Name, State, URL string }
+
+// checkRunStates maps a completed CheckRun's conclusion to a check state; any other conclusion is pending.
+var checkRunStates = map[string]string{"SUCCESS": "pass", "NEUTRAL": "neutral", "SKIPPED": "neutral",
+	"FAILURE": "fail", "TIMED_OUT": "fail", "CANCELLED": "fail", "ACTION_REQUIRED": "fail", "STARTUP_FAILURE": "fail", "STALE": "fail"}
+
+// statusContextStates maps a StatusContext's state to a check state; any other state is pending.
+var statusContextStates = map[string]string{"SUCCESS": "pass", "FAILURE": "fail", "ERROR": "fail"}
 
 // approval is a user's review status of a pull request: State is APPROVED, CHANGES_REQUESTED or COMMENTED,
 // and Outdated means the deciding review is of an older commit than the head.
@@ -52,7 +63,7 @@ type globalError string
 
 func (e globalError) Error() string { return string(e) }
 
-// parsePRs decodes `gh pr list --json number,title,url,author,createdAt,isDraft,headRefOid,baseRefOid,baseRefName,headRefName,isCrossRepository,labels,reviews,additions,deletions,changedFiles` output.
+// parsePRs decodes `gh pr list --json number,title,url,author,createdAt,isDraft,headRefOid,baseRefOid,baseRefName,headRefName,isCrossRepository,labels,reviews,additions,deletions,changedFiles,statusCheckRollup` output.
 // gh reports bot authors with an "app/" prefix, e.g. "app/dependabot", not "dependabot[bot]".
 func parsePRs(repo string, data []byte) ([]pullRequest, error) {
 	var raw []struct {
@@ -73,6 +84,13 @@ func parsePRs(repo string, data []byte) ([]pullRequest, error) {
 			State  string
 			Commit struct{ Oid string }
 		}
+		StatusCheckRollup []struct {
+			Typename                               string `json:"__typename"`
+			Name, WorkflowName, Status, Conclusion string
+			DetailsURL                             string `json:"detailsUrl"`
+			Context, State                         string
+			TargetURL                              string `json:"targetUrl"`
+		}
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("parse gh output: %w", err)
@@ -91,9 +109,26 @@ func parsePRs(repo string, data []byte) ([]pullRequest, error) {
 		for _, rv := range r.Reviews {
 			reviews = append(reviews, review{Login: rv.Author.Login, State: rv.State, Commit: rv.Commit.Oid})
 		}
+		var checks []check
+		for _, c := range r.StatusCheckRollup {
+			switch c.Typename {
+			case "CheckRun":
+				name := c.Name
+				if c.WorkflowName != "" {
+					name = c.WorkflowName + " / " + c.Name
+				}
+				state := "pending"
+				if c.Status == "COMPLETED" {
+					state = cmp.Or(checkRunStates[c.Conclusion], "pending")
+				}
+				checks = append(checks, check{name, state, c.DetailsURL})
+			case "StatusContext":
+				checks = append(checks, check{c.Context, cmp.Or(statusContextStates[c.State], "pending"), c.TargetURL})
+			}
+		}
 		prs = append(prs, pullRequest{Repo: repo, Title: r.Title, URL: r.URL, Author: author, Labels: labels, Number: r.Number, Draft: r.IsDraft, Created: r.CreatedAt, HeadSHA: r.HeadRefOid, BaseSHA: r.BaseRefOid,
 			BaseRef: r.BaseRefName, HeadRef: r.HeadRefName, CrossRepo: r.IsCrossRepository,
-			Reviews: reviewsOf(reviews, r.HeadRefOid)})
+			Reviews: reviewsOf(reviews, r.HeadRefOid), Checks: checks})
 		if p := &prs[len(prs)-1]; r.Additions != nil && r.Deletions != nil {
 			p.Additions, p.Deletions, p.HasSize = *r.Additions, *r.Deletions, true
 			if r.ChangedFiles != nil {
@@ -204,8 +239,9 @@ func prListArgs(repo string) []string {
 	// shortcut: at most 10000 open PRs per repository are listed, raise the limit if a watched repository has more.
 	// shortcut: gh does not page nested reviews, so only the oldest 100 reviews of a PR count toward Reviews;
 	// switch to a paged `gh api graphql` query if a watched PR gets more. latestReviews is not used: gh omits its commit.
+	// shortcut: gh returns at most 100 checks per PR (contexts(first:100)); switch to gh api graphql paging if a watched PR has more.
 	return []string{"pr", "list", "--repo", "github.com/" + repo, "--state", "open",
-		"--limit", "10000", "--json", "number,title,url,author,createdAt,isDraft,headRefOid,baseRefOid,baseRefName,headRefName,isCrossRepository,labels,reviews,additions,deletions,changedFiles"}
+		"--limit", "10000", "--json", "number,title,url,author,createdAt,isDraft,headRefOid,baseRefOid,baseRefName,headRefName,isCrossRepository,labels,reviews,additions,deletions,changedFiles,statusCheckRollup"}
 }
 
 // ghFetch lists the open pull requests of repo (owner/name) with the gh CLI and flags those requesting the user's review.

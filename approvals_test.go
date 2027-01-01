@@ -83,9 +83,9 @@ func TestApprovalsRendering(t *testing.T) {
 			}
 			rec := httptest.NewRecorder()
 			newHandler(newConfigHolder(cfg, "myreview.json"), p, q, nil, failApproved, noFiles, noContent, noThreads, noResolve).ServeHTTP(rec, localReq(http.MethodGet, "/", ""))
-			// Draft is empty; the Review column follows the Status one.
+			// Draft and CI are empty; the Review column follows the Status one.
 			mustContain(t, rec.Body.String(), "<th>Status</th><th>Review</th>",
-				`<td></td><td>`+c.cell+`</td><td><span class="badge status-not-queued">`)
+				`<td></td><td></td><td>`+c.cell+`</td><td><span class="badge status-not-queued">`)
 
 			_, body := details(t, cfg, p, q, "/pr/a/b/1")
 			mustContain(t, body, "<li>Status <strong>"+c.text+"</strong></li>")

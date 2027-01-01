@@ -146,7 +146,7 @@ func TestRequestedDirectOrTeam(t *testing.T) {
 
 func TestPRListArgs(t *testing.T) {
 	want := []string{"pr", "list", "--repo", "github.com/o/r", "--state", "open", "--limit", "10000",
-		"--json", "number,title,url,author,createdAt,isDraft,headRefOid,baseRefOid,baseRefName,headRefName,isCrossRepository,labels,reviews,additions,deletions,changedFiles"}
+		"--json", "number,title,url,author,createdAt,isDraft,headRefOid,baseRefOid,baseRefName,headRefName,isCrossRepository,labels,reviews,additions,deletions,changedFiles,statusCheckRollup"}
 	if got := prListArgs("o/r"); !slices.Equal(got, want) {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
