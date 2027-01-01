@@ -116,22 +116,22 @@ func TestResolvePolicy(t *testing.T) {
 		p    *policy
 		want effectivePolicy
 	}{
-		{"no policy", nil, effectivePolicy{"High", "default", defaults, "default", cfg.Steps.CodeReview, cfg.Steps.SecurityReview, cfg.Steps.ArchitecturalReview, cfg.Steps.RiskAssessment, cfg.Steps.Reconciliation}},
-		{"empty policy", parse(`{}`), effectivePolicy{"High", "default", defaults, "default", cfg.Steps.CodeReview, cfg.Steps.SecurityReview, cfg.Steps.ArchitecturalReview, cfg.Steps.RiskAssessment, cfg.Steps.Reconciliation}},
+		{"no policy", nil, effectivePolicy{"High", "default", defaults, "default", cfg.Steps.CodeReview, cfg.Steps.SecurityReview, cfg.Steps.ArchitecturalReview, cfg.Steps.RiskAssessment, cfg.Steps.Reconciliation, cfg.Steps.Validation}},
+		{"empty policy", parse(`{}`), effectivePolicy{"High", "default", defaults, "default", cfg.Steps.CodeReview, cfg.Steps.SecurityReview, cfg.Steps.ArchitecturalReview, cfg.Steps.RiskAssessment, cfg.Steps.Reconciliation, cfg.Steps.Validation}},
 		{"full policy", parse(fullPolicy), effectivePolicy{"Medium", "repository policy",
 			[]sensitiveArea{{"payments", "Charging, refunds, invoices", []string{"billing/**", "api/pay*.go"}}, {"data model", "", []string{"migrations/**"}}},
 			"repository policy",
-			stepConfig{Agent: "codex", Prompt: "CR"},                           // agent-only override keeps the reviewer's prompt
-			stepConfig{Agent: "codex", Prompt: "You are a security reviewer."}, // prompt replaces the prompt_file text
-			stepConfig{Agent: "claude", Prompt: "Check fit.", Model: "opus"},   // prompt-only override of architectural review
-			stepConfig{Agent: "codex", Prompt: "Assess.", Model: "gpt-5"},      // prompt-only override keeps the reviewer's agent and model
-			stepConfig{Agent: "claude", Prompt: "Merge.", Model: "sonnet"}}},   // likewise for reconciliation
+			stepConfig{Agent: "codex", Prompt: "CR"},                                               // agent-only override keeps the reviewer's prompt
+			stepConfig{Agent: "codex", Prompt: "You are a security reviewer."},                     // prompt replaces the prompt_file text
+			stepConfig{Agent: "claude", Prompt: "Check fit.", Model: "opus"},                       // prompt-only override of architectural review
+			stepConfig{Agent: "codex", Prompt: "Assess.", Model: "gpt-5"},                          // prompt-only override keeps the reviewer's agent and model
+			stepConfig{Agent: "claude", Prompt: "Merge.", Model: "sonnet"}, cfg.Steps.Validation}}, // likewise for reconciliation
 		{"threshold only", parse(`{"severity_threshold":"Critical"}`), effectivePolicy{"Critical", "repository policy", defaults, "default",
-			cfg.Steps.CodeReview, cfg.Steps.SecurityReview, cfg.Steps.ArchitecturalReview, cfg.Steps.RiskAssessment, cfg.Steps.Reconciliation}},
+			cfg.Steps.CodeReview, cfg.Steps.SecurityReview, cfg.Steps.ArchitecturalReview, cfg.Steps.RiskAssessment, cfg.Steps.Reconciliation, cfg.Steps.Validation}},
 		{"same agent keeps the model", parse(`{"steps":{"code_review":{"agent":"claude"}}}`), effectivePolicy{"High", "default", defaults, "default",
-			cfg.Steps.CodeReview, cfg.Steps.SecurityReview, cfg.Steps.ArchitecturalReview, cfg.Steps.RiskAssessment, cfg.Steps.Reconciliation}},
+			cfg.Steps.CodeReview, cfg.Steps.SecurityReview, cfg.Steps.ArchitecturalReview, cfg.Steps.RiskAssessment, cfg.Steps.Reconciliation, cfg.Steps.Validation}},
 		{"no areas", parse(`{"sensitive_areas":[]}`), effectivePolicy{"High", "default", []sensitiveArea{}, "repository policy",
-			cfg.Steps.CodeReview, cfg.Steps.SecurityReview, cfg.Steps.ArchitecturalReview, cfg.Steps.RiskAssessment, cfg.Steps.Reconciliation}},
+			cfg.Steps.CodeReview, cfg.Steps.SecurityReview, cfg.Steps.ArchitecturalReview, cfg.Steps.RiskAssessment, cfg.Steps.Reconciliation, cfg.Steps.Validation}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := resolvePolicy(tc.p, cfg); fmt.Sprintf("%#v", got) != fmt.Sprintf("%#v", tc.want) {

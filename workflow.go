@@ -34,6 +34,8 @@ type stepResult struct {
 	Unchanged []string
 	Earlier   []earlierMatch // as parsed
 	Resolved  []earlierItem  // set by resolvedEarlier
+	// Validation only: the verdicts, checked against the issues.
+	Validation []validatedIssue
 	// Metrics, also set on error returns.
 	Usage            *agentUsage // nil when the agent produced no final report
 	ErrorKind        string      // of a failed run; runStep sets errTimeout and errCancelled
@@ -68,6 +70,7 @@ type workflow struct {
 	riskAssessment             riskStep
 	stepTimeout                time.Duration
 	reconciliation             reconciliationStep // nil: not run
+	validation                 validationStep     // nil: not run (validate_issues off)
 }
 
 // agentRunner is runAgent; tests replace it. areas are the sensitive area names risk assessment may report;
@@ -142,11 +145,26 @@ func newWorkflow(cfg config, fetch func(ctx context.Context, repo string) (*poli
 		}
 		return withStepConfig(res, sc), err
 	}
+	var valid validationStep // nil when validate_issues is off
+	if cfg.ValidateIssues {
+		valid = func(ctx context.Context, pr pullRequest, ws workspace, items []reconciliationItem) (stepResult, error) {
+			sc := ws.Policy.Validation
+			input := validationInput(sc.Prompt, pr, pr.HeadSHA, ws.Description, ws.Stack, ws.Diff, items)
+			res, err := run(ctx, sc.Agent, input, ws.Dir, ws.Tmp, "validation", nil, cfg.SkillsDir, sc.Model, cfg.ShowDebug)
+			logSkills(pr, "validation", res)
+			if err == nil {
+				if err = checkValidation(items, res.Validation); err != nil {
+					res.Validation, res.ErrorKind = nil, errBadOutput
+				}
+			}
+			return withStepConfig(res, sc), err
+		}
+	}
 	return workflow{pol, ghPrepare,
 		agentStep(run, func(p effectivePolicy) stepConfig { return p.CodeReview }, "code-review", cfg.SkillsDir, cfg.ShowDebug, false),
 		agentStep(run, func(p effectivePolicy) stepConfig { return p.SecurityReview }, "security-review", cfg.SkillsDir, cfg.ShowDebug, false),
 		agentStep(run, func(p effectivePolicy) stepConfig { return p.ArchitecturalReview }, "architectural-review", cfg.SkillsDir, cfg.ShowDebug, true),
-		risk, stepTimeout, recon}
+		risk, stepTimeout, recon, valid}
 }
 
 // runTimed runs f with its own timeout and returns the failure reason, if any.
@@ -176,7 +194,7 @@ func runStep(ctx context.Context, name string, s step, pr pullRequest, ws worksp
 		WallMs: time.Since(start).Milliseconds(), Status: statusDone, Usage: res.Usage}
 	switch {
 	case !failed:
-		m.Items = len(res.Findings) + len(res.Areas) + len(res.Points) + len(res.Groups)
+		m.Items = len(res.Findings) + len(res.Areas) + len(res.Points) + len(res.Groups) + len(res.Validation)
 		return res, m
 	case stepCtx.Err() == context.DeadlineExceeded: // stays set after runTimed's cancel
 		m.Status, m.ErrorKind = statusFailed, errTimeout
@@ -310,6 +328,23 @@ func runWorkflow(ctx context.Context, pr pullRequest, w workflow, earlier []earl
 			st.ReconciliationNote = fmt.Sprintf(reconciliationNote, rm.Error)
 		}
 	}
+	// Validation checks the issues (rows with a severity, groups merged) and stores its verdicts next to them;
+	// its failure leaves them unvalidated. This step changes neither the rows nor the decision.
+	if issues := validationItems(st); w.validation != nil && len(issues) > 0 {
+		val := func(ctx context.Context, pr pullRequest, ws workspace) (stepResult, error) {
+			return w.validation(ctx, pr, ws, issues)
+		}
+		res, vm := runStep(ctx, "validation", val, pr, ws, w.stepTimeout)
+		m.Steps = append(m.Steps, vm)
+		switch vm.Status {
+		case statusDone:
+			st.Validation = res.Validation
+		case statusCancelled:
+			return fail("validation", vm.Error)
+		default:
+			st.ValidationNote = fmt.Sprintf(validationNote, vm.Error)
+		}
+	}
 	m.FinishedAt = time.Now().UTC()
 	return st
 }
@@ -331,6 +366,9 @@ type jobStatus struct {
 	// Of a done workflow: the reconciliation step's groups, or why it failed.
 	Groups             []mergeGroup
 	ReconciliationNote string
+	// Of a done workflow: the validation step's verdicts (nil when it did not run or failed), or why it failed.
+	Validation     []validatedIssue
+	ValidationNote string
 	// Of a done workflow: the earlier review's items it no longer finds, in snapshot order. Not part of resultID.
 	Resolved []earlierItem
 	// Outdated is set by the queue: a done or failed result for an older commit than the PR's current head.

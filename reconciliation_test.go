@@ -30,6 +30,7 @@ type reconFake struct {
 // findings and points, and the reconciliation step is rf.
 func reconWorkflow(t *testing.T, policyText string, code, sec []finding, points []pointOfInterest, rf *reconFake) workflow {
 	cfg := defaultConfig()
+	cfg.ValidateIssues = false // validation_test.go covers it
 	run := func(ctx context.Context, agent, input, _, _, step string, _ []string, _, model string, _ bool) (stepResult, error) {
 		switch step {
 		case "code-review":
@@ -393,7 +394,7 @@ func TestResultLoadedFromBeforeReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, ok := s.load(pr(1))
-	if !ok || st.Groups != nil || st.ReconciliationNote != "" || st.Resolved != nil || len(st.Findings) != 1 || len(st.Points) != 1 {
+	if !ok || st.Groups != nil || st.ReconciliationNote != "" || st.Resolved != nil || st.Validation != nil || st.ValidationNote != "" || len(st.Findings) != 1 || len(st.Points) != 1 {
 		t.Fatalf("load = %+v, %v", st, ok)
 	}
 	// resultID as computed before Groups existed.
@@ -408,7 +409,7 @@ func TestResultLoadedFromBeforeReconciliation(t *testing.T) {
 	}
 	// Saving it again writes no groups or note.
 	s.save(pr(1), st)
-	if b := readFile(t, s.file(prKey(pr(1)))); strings.Contains(b, `"groups"`) || strings.Contains(b, "reconciliation_note") || strings.Contains(b, `"resolved"`) {
+	if b := readFile(t, s.file(prKey(pr(1)))); strings.Contains(b, `"groups"`) || strings.Contains(b, "reconciliation_note") || strings.Contains(b, `"resolved"`) || strings.Contains(b, `"validation`) {
 		t.Errorf("saved %s", b)
 	}
 	// A note round-trips.

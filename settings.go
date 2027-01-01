@@ -140,10 +140,12 @@ type settingsInput struct {
 	CodeReviewModel, SecurityReviewModel          string // "": the agent's default
 	RiskAssessmentModel                           string
 	Reconciliation, ReconciliationModel           string // the reconciliation step's prompt and model
+	Validation, ValidationModel                   string // the validation step's prompt and model
 	ArchitecturalReview, ArchitecturalReviewModel string // the architectural review step's prompt and model
 	Chat                                          string // the chat prompt; chat has no agent or model of its own
 	ShowDebug                                     bool   // show_debug
 	AutoReview                                    bool   // auto_review
+	ValidateIssues                                bool   // validate_issues
 	ShowOwnPRs                                    bool   // show_own_prs
 	CollectCommentStats                           bool   // collect_comment_stats
 }
@@ -158,7 +160,7 @@ func (e fieldError) Error() string { return e.Err.Error() }
 
 // save validates in, then writes the changed prompt files and the config, each through a temp file and a
 // rename, and returns the new config. Nothing is written unless everything, the resulting config included,
-// is valid. Keys other than repositories, skills_dir, show_debug, auto_review, show_own_prs, collect_comment_stats and the steps' agent, prompt_file and model (only prompt_file
+// is valid. Keys other than repositories, skills_dir, show_debug, auto_review, validate_issues, show_own_prs, collect_comment_stats and the steps' agent, prompt_file and model (only prompt_file
 // for chat) are kept as they are.
 // The caller holds saveMu (saveAndApply).
 func (h *configHolder) save(ctx context.Context, in settingsInput) (config, error) {
@@ -207,6 +209,7 @@ func (h *configHolder) save(ctx context.Context, in settingsInput) (config, erro
 			cur: cur.Steps.ArchitecturalReview},
 		{key: "risk_assessment", file: "risk-assessment", text: in.RiskAssessment, builtin: riskPrompt, model: in.RiskAssessmentModel, cur: cur.Steps.RiskAssessment},
 		{key: "reconciliation", file: "reconciliation", text: in.Reconciliation, builtin: reconciliationPrompt, model: in.ReconciliationModel, cur: cur.Steps.Reconciliation},
+		{key: "validation", file: "validation", text: in.Validation, builtin: validationPrompt, model: in.ValidationModel, cur: cur.Steps.Validation},
 		{key: "chat", file: "chat", text: in.Chat, builtin: chatPrompt, cur: stepConfig{PromptFile: cur.Steps.Chat.PromptFile, Prompt: cur.Steps.Chat.Prompt}, promptOnly: true},
 	}
 	pending := map[string][]byte{} // new prompt files by relative path
@@ -283,6 +286,7 @@ func (h *configHolder) save(ctx context.Context, in settingsInput) (config, erro
 	top["skills_dir"] = mustJSON(skillsDir)
 	top["show_debug"] = mustJSON(in.ShowDebug)
 	top["auto_review"] = mustJSON(in.AutoReview)
+	top["validate_issues"] = mustJSON(in.ValidateIssues)
 	top["show_own_prs"] = mustJSON(in.ShowOwnPRs)
 	top["collect_comment_stats"] = mustJSON(in.CollectCommentStats)
 	out, err := json.MarshalIndent(top, "", "  ")

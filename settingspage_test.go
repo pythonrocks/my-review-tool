@@ -42,6 +42,7 @@ func TestSettingsPageShowsHandEditedConfig(t *testing.T) {
 		"Code review uses codex, Security review uses claude, Architectural review uses claude, Risk assessment uses claude",
 		"my &lt;review&gt; prompt", html.EscapeString(securityReviewPrompt)[:200], `name="prompt_risk_assessment"`,
 		`name="prompt_reconciliation"`, `hx-get="/settings/prompt-default?step=reconciliation"`, html.EscapeString(reconciliationPrompt)[:200],
+		`name="prompt_validation"`, `hx-get="/settings/prompt-default?step=validation"`, html.EscapeString(validationPrompt)[:200], `name="model_validation"`,
 		`id="tab-chat"`, `name="prompt_chat"`, `hx-get="/settings/prompt-default?step=chat"`, html.EscapeString(chatPrompt)[:200],
 		`hx-get="/settings/status/gh" hx-trigger="load"`, `<h2 id="repos-h" tabindex="-1">`, `hx-get="/settings/status/codex" hx-trigger="load"`,
 		`hx-get="/settings/prompt-default?step=code_review"`, `<button id="save">Save</button>`, "need a restart")
@@ -219,7 +220,7 @@ func TestSettingsStatus(t *testing.T) {
 
 func TestSettingsPromptDefault(t *testing.T) {
 	h := newConfigHolder(defaultConfig(), "myreview.json")
-	for step, prompt := range map[string]string{"risk_assessment": riskPrompt, "reconciliation": reconciliationPrompt,
+	for step, prompt := range map[string]string{"risk_assessment": riskPrompt, "reconciliation": reconciliationPrompt, "validation": validationPrompt,
 		"architectural_review": architecturalReviewPrompt} {
 		rec := settingsReq(t, h, localReq(http.MethodGet, "/settings/prompt-default?step="+step, ""))
 		want := `<textarea id="prompt-` + step + `" name="prompt_` + step + `" rows="16" spellcheck="false">` + "\n" + html.EscapeString(prompt) + "</textarea>"
@@ -242,6 +243,7 @@ func settingsForm(cfg config, agent string, repos ...string) url.Values {
 		"model_code_review": {cfg.Steps.CodeReview.Model}, "model_security_review": {cfg.Steps.SecurityReview.Model},
 		"model_risk_assessment": {cfg.Steps.RiskAssessment.Model},
 		"prompt_reconciliation": {cfg.Steps.Reconciliation.Prompt}, "model_reconciliation": {cfg.Steps.Reconciliation.Model},
+		"prompt_validation": {cfg.Steps.Validation.Prompt}, "model_validation": {cfg.Steps.Validation.Model},
 		"prompt_architectural_review": {cfg.Steps.ArchitecturalReview.Prompt}, "model_architectural_review": {cfg.Steps.ArchitecturalReview.Model},
 		"prompt_chat": {cfg.Steps.Chat.Prompt}}
 	if cfg.ShowDebug {
@@ -249,6 +251,9 @@ func settingsForm(cfg config, agent string, repos ...string) url.Values {
 	}
 	if cfg.AutoReview {
 		v.Set("auto_review", "1")
+	}
+	if cfg.ValidateIssues {
+		v.Set("validate_issues", "1")
 	}
 	if cfg.ShowOwnPRs {
 		v.Set("show_own_prs", "1")
@@ -290,10 +295,10 @@ func TestSettingsSaveFirstLaunch(t *testing.T) {
 	}
 	got, err := loadConfig(path)
 	if err != nil || len(got.Repositories) != 1 || got.Steps.CodeReview.Agent != "codex" || got.Steps.SecurityReview.Agent != "codex" || got.Steps.RiskAssessment.Agent != "codex" || got.Steps.Reconciliation.Agent != "codex" ||
-		got.Steps.ArchitecturalReview.Agent != "codex" {
+		got.Steps.ArchitecturalReview.Agent != "codex" || got.Steps.Validation.Agent != "codex" {
 		t.Errorf("saved %+v, %v", got, err)
 	}
-	if saved := readFile(t, path); !strings.Contains(saved, `"skills_dir": ""`) || strings.Count(saved, `"model": ""`) != 5 {
+	if saved := readFile(t, path); !strings.Contains(saved, `"skills_dir": ""`) || strings.Count(saved, `"model": ""`) != 6 {
 		t.Errorf("empty skills folder or models not written: %s", saved)
 	}
 	if len(applied) != 1 || h.get().Repositories[0] != "a/b" {
@@ -574,6 +579,33 @@ func TestSettingsSaveAutoReview(t *testing.T) {
 	}
 	if cfg, err := loadConfig(path); err != nil || cfg.AutoReview { // what the app reads after a restart
 		t.Errorf("reloaded auto_review = %v, err %v", cfg.AutoReview, err)
+	}
+}
+
+func TestSettingsSaveValidateIssues(t *testing.T) {
+	path := writeConfig(t, `{"repositories": ["a/b"], "my_note": "keep"}`)
+	h, _ := holderFor(t, path)
+	if body := settingsReq(t, h, localReq(http.MethodGet, "/settings", "")).Body.String(); !strings.Contains(body,
+		`<input type="checkbox" name="validate_issues" value="1" aria-describedby="validate-hint" checked><span>Validate issues</span>`) {
+		t.Error("Validate issues checkbox missing or unchecked")
+	}
+	v := settingsForm(h.get(), "", "a/b")
+	v.Del("validate_issues")
+	v.Set("prompt_validation", "Check.")
+	v.Set("model_validation", "sonnet")
+	if rec := postSettings(t, h, v, true, appOrigin); rec.Header().Get("HX-Redirect") != "/" {
+		t.Fatalf("Save: %d %s", rec.Code, rec.Body)
+	}
+	saved := readFile(t, path)
+	cfg, err := loadConfig(path)
+	if err != nil || cfg.ValidateIssues || !strings.Contains(saved, `"validate_issues": false`) || !strings.Contains(saved, `"my_note": "keep"`) ||
+		cfg.Steps.Validation.Prompt != "Check." || cfg.Steps.Validation.Model != "sonnet" || cfg.Steps.Validation.Agent != "claude" {
+		t.Errorf("reloaded %+v, err %v, saved %s", cfg.Steps.Validation, err, saved)
+	}
+	v.Set("validate_issues", "1")
+	postSettings(t, h, v, true, appOrigin)
+	if cfg, err := loadConfig(path); err != nil || !cfg.ValidateIssues {
+		t.Errorf("checking did not turn it on: %v", err)
 	}
 }
 

@@ -134,7 +134,7 @@ type statsData struct {
 	edges      []bucket
 }
 
-var statsStepOrder = append(slices.Clip(stepOrder), "reconciliation")
+var statsStepOrder = append(slices.Clip(stepOrder), "reconciliation", "validation")
 
 // stats reads the summary of [now−r, now] from the read-only pool. Every table counts rows by its own started_at.
 func (m *metricsDB) stats(ctx context.Context, now time.Time, loc *time.Location, r statsRange) (statsData, error) {

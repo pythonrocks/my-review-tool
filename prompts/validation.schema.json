@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["issues"],
+  "properties": {
+    "issues": {
+      "type": "array",
+      "description": "One entry per input issue id.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "verdict", "reason", "description", "suggested_comment", "severity", "not_checked"],
+        "properties": {
+          "id": {"type": "string", "description": "The issue's id, as listed in the input."},
+          "verdict": {"type": "string", "enum": ["valid", "invalid", "unsure"]},
+          "reason": {"type": "string", "description": "One line on why."},
+          "description": {"type": "string", "description": "The problem only, no solution. Must not be blank unless the verdict is invalid; \"\" for invalid."},
+          "suggested_comment": {"type": "string", "description": "Comment to the PR author stating the problem only, no solution. Must not be blank unless the verdict is invalid; \"\" for invalid."},
+          "severity": {"type": "string", "enum": ["", "Critical", "High", "Medium", "Low"], "description": "A revised severity; \"\" keeps the issue's."},
+          "not_checked": {"type": "string", "description": "One line on what you did not check."}
+        }
+      }
+    }
+  }
+}

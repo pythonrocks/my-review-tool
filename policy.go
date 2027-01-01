@@ -65,6 +65,7 @@ type effectivePolicy struct {
 	ArchitecturalReview        stepConfig
 	RiskAssessment             stepConfig
 	Reconciliation             stepConfig
+	Validation                 stepConfig // steps.validation of the config; a repository policy cannot change it
 }
 
 // parsePolicy decodes and validates .myreview.json bytes. The first problem found is the error.
@@ -263,7 +264,7 @@ func resolvePolicy(p *policy, cfg config) effectivePolicy {
 	e := effectivePolicy{Threshold: defaultThreshold, ThresholdSource: policySourceDefault, AreasSource: policySourceDefault,
 		CodeReview: cfg.Steps.CodeReview, SecurityReview: cfg.Steps.SecurityReview,
 		ArchitecturalReview: cfg.Steps.ArchitecturalReview, RiskAssessment: cfg.Steps.RiskAssessment,
-		Reconciliation: cfg.Steps.Reconciliation}
+		Reconciliation: cfg.Steps.Reconciliation, Validation: cfg.Steps.Validation}
 	for _, name := range defaultSensitiveAreas {
 		e.Areas = append(e.Areas, sensitiveArea{Name: name})
 	}
