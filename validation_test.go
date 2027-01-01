@@ -10,8 +10,9 @@ import (
 	"testing"
 )
 
-// valFake is the validation agent of valWorkflow; reconciliation always fails there, so the issues keep their f ids.
+// valFake is the validation agent of valWorkflow; reconciliation fails there unless recon is set, so the issues keep their f ids.
 type valFake struct {
+	recon func(items []reconciliationItem) (stepResult, error)
 	out   func(items []reconciliationItem) (stepResult, error)
 	calls int
 	input string
@@ -28,7 +29,16 @@ func valWorkflow(t *testing.T, validate bool, code []finding, points []pointOfIn
 		case "risk-assessment":
 			return stepResult{Points: points}, nil
 		case "reconciliation":
-			return stepResult{ErrorKind: errExit}, errors.New("boom")
+			if vf.recon == nil {
+				return stepResult{ErrorKind: errExit}, errors.New("boom")
+			}
+			_, list, _ := strings.Cut(input, "\n## Items\n")
+			_, list, _ = strings.Cut(list, "\n")
+			var items []reconciliationItem
+			if err := json.Unmarshal([]byte(strings.TrimSpace(list)), &items); err != nil {
+				t.Fatalf("items %q: %v", list, err)
+			}
+			return vf.recon(items)
 		case "validation":
 			vf.calls++
 			vf.input = input
@@ -89,6 +99,33 @@ func TestValidationStored(t *testing.T) {
 	}
 }
 
+// A group with a severity is sent as g<i> with its steps joined; a points-only group and the grouped items are not sent.
+func TestValidationGroup(t *testing.T) {
+	points := []pointOfInterest{{File: "a.go", Line: 1, Reason: "here"}, {File: "z.go", Line: 5, Reason: "p1"}, {File: "z.go", Line: 6, Reason: "p2"}}
+	vf := &valFake{out: allValid, recon: func(items []reconciliationItem) (stepResult, error) {
+		f, p := idOf(t, items, "code review", "a.go", 1), idOf(t, items, "risk assessment", "a.go", 1)
+		q, r := idOf(t, items, "risk assessment", "z.go", 5), idOf(t, items, "risk assessment", "z.go", 6)
+		return stepResult{Groups: []mergeGroup{{Members: []string{f, p}, File: "a.go", Line: 1, Title: "G", Description: "gd", SuggestedComment: "gc"},
+			{Members: []string{q, r}, File: "z.go", Line: 5, Title: "P", Description: "pd"}}, Unchanged: idsExcept(items, f, p, q, r)}, nil
+	}}
+	st := runWorkflow(context.Background(), pr(1), valWorkflow(t, true, valCode, points, vf), nil, stackInfo{})
+	if st.ReconciliationNote != "" || len(st.Groups) != 2 {
+		t.Fatalf("reconciliation %q, groups %+v", st.ReconciliationNote, st.Groups)
+	}
+	ids := []string{}
+	for _, it := range vf.items {
+		ids = append(ids, it.ID)
+	}
+	if !slices.Equal(ids, []string{"g0", "f1"}) || vf.items[0].Step != "code review, risk assessment" || vf.items[0].Severity != "High" ||
+		vf.items[0].Description != "gd" || !strings.Contains(vf.input, `"id":"g0","step":"code review, risk assessment"`) {
+		t.Fatalf("items %+v", vf.items)
+	}
+	want, _ := allValid(vf.items)
+	if st.Status != statusDone || st.ValidationNote != "" || !reflect.DeepEqual(st.Validation, want.Validation) || st.Validation[0].ID != "g0" {
+		t.Errorf("validation %+v, note %q", st.Validation, st.ValidationNote)
+	}
+}
+
 func TestValidationSkipped(t *testing.T) {
 	for name, w := range map[string]func(*valFake) workflow{
 		"off":       func(vf *valFake) workflow { return valWorkflow(t, false, valCode, nil, vf) },
@@ -128,23 +165,26 @@ func TestValidationFallback(t *testing.T) {
 
 func TestParseValidation(t *testing.T) {
 	got, err := parseValidation([]byte(`{"issues":[{"id":"f0","verdict":"valid","reason":"r","description":"d","suggested_comment":"c","severity":"Low","not_checked":"n"},
-{"id":"g1","verdict":"invalid","reason":"r","description":"ignored","not_checked":"n"}]}`))
+{"id":"g1","verdict":"invalid","reason":"r","description":"ignored","suggested_comment":"","severity":"","not_checked":"n"}]}`))
 	want := []validatedIssue{{ID: "f0", Verdict: "valid", Reason: "r", Description: "d", SuggestedComment: "c", Severity: "Low", NotChecked: "n"},
 		{ID: "g1", Verdict: "invalid", Reason: "r", NotChecked: "n"}}
 	if err != nil || !reflect.DeepEqual(got.Validation, want) {
 		t.Errorf("parse = %+v, %v", got.Validation, err)
 	}
-	ok := `"reason":"r","description":"d","suggested_comment":"c","not_checked":"n"`
+	ok := `"reason":"r","description":"d","suggested_comment":"c","severity":"","not_checked":"n"`
 	for in, msg := range map[string]string{
 		`{}`: "issues is missing",
-		`{"issues":[{"verdict":"valid",` + ok + `}]}`:                                                                          "issues[0].id is missing",
-		`{"issues":[{"id":"f0","verdict":"maybe",` + ok + `}]}`:                                                                `issues[0].verdict "maybe" is not valid`,
-		`{"issues":[{"id":"f0","verdict":"valid","not_checked":"n"}]}`:                                                         "issues[0].reason is missing",
-		`{"issues":[{"id":"f0","verdict":"valid","reason":"r","description":"d","suggested_comment":"c"}]}`:                    "issues[0].not_checked is missing",
-		`{"issues":[{"id":"f0","verdict":"unsure","reason":"r","description":" ","suggested_comment":"c","not_checked":"n"}]}`: "issues[0].description is empty",
-		`{"issues":[{"id":"f0","verdict":"valid","reason":"r","description":"d","not_checked":"n"}]}`:                          "issues[0].suggested_comment is empty",
-		`{"issues":[{"id":"f0","verdict":"valid","severity":"Huge",` + ok + `}]}`:                                              `issues[0].severity "Huge" is not`,
-		`{"issues":[{"id":"f0","verdict":"valid","x":1,` + ok + `}]}`:                                                          `unknown field "x"`,
+		`{"issues":[{"verdict":"valid",` + ok + `}]}`:                                                                                           "issues[0].id is missing",
+		`{"issues":[{"id":"f0","verdict":"maybe",` + ok + `}]}`:                                                                                 `issues[0].verdict "maybe" is not valid`,
+		`{"issues":[{"id":"f0","verdict":"valid","description":"d","suggested_comment":"c","severity":"","not_checked":"n"}]}`:                  "issues[0].reason is missing",
+		`{"issues":[{"id":"f0","verdict":"valid","reason":"r","description":"d","suggested_comment":"c","severity":""}]}`:                       "issues[0].not_checked is missing",
+		`{"issues":[{"id":"f0","verdict":"invalid","reason":"r","suggested_comment":"","severity":"","not_checked":"n"}]}`:                      "issues[0].description is missing",
+		`{"issues":[{"id":"f0","verdict":"invalid","reason":"r","description":"","severity":"","not_checked":"n"}]}`:                            "issues[0].suggested_comment is missing",
+		`{"issues":[{"id":"f0","verdict":"valid","reason":"r","description":"d","suggested_comment":"c","not_checked":"n"}]}`:                   "issues[0].severity is missing",
+		`{"issues":[{"id":"f0","verdict":"unsure","reason":"r","description":" ","suggested_comment":"c","severity":"","not_checked":"n"}]}`:    "issues[0].description is empty",
+		`{"issues":[{"id":"f0","verdict":"valid","reason":"r","description":"d","suggested_comment":"","severity":"","not_checked":"n"}]}`:      "issues[0].suggested_comment is empty",
+		`{"issues":[{"id":"f0","verdict":"valid","reason":"r","description":"d","suggested_comment":"c","severity":"Huge","not_checked":"n"}]}`: `issues[0].severity "Huge" is not`,
+		`{"issues":[{"id":"f0","verdict":"valid","x":1,` + ok + `}]}`:                                                                           `unknown field "x"`,
 		`{"issues":[],"x":1}`: `unknown field "x"`,
 		`{"issues":[]} {}`:    "more than one JSON value",
 	} {
@@ -197,9 +237,9 @@ func TestValidationSchemaMatchesParser(t *testing.T) {
 	}
 	slices.Sort(fields)
 	slices.Sort(props)
-	if top.Additional || it.Additional || !slices.Equal(fields, props) || !slices.Equal(it.Required, []string{"id", "verdict", "reason", "not_checked"}) ||
+	if top.Additional || it.Additional || !slices.Equal(fields, props) || !slices.Equal(it.Required, []string{"id", "verdict", "reason", "description", "suggested_comment", "severity", "not_checked"}) ||
 		!slices.Equal(it.Props["verdict"].Enum, []string{"valid", "invalid", "unsure"}) ||
-		!slices.Equal(it.Props["severity"].Enum, []string{"Critical", "High", "Medium", "Low"}) {
+		!slices.Equal(it.Props["severity"].Enum, []string{"", "Critical", "High", "Medium", "Low"}) {
 		t.Errorf("schema %+v, fields %v", it, fields)
 	}
 }

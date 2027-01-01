@@ -72,8 +72,8 @@ func parseValidation(data []byte) (stepResult, error) {
 			ID, Verdict      string
 			Reason           *string
 			NotChecked       *string `json:"not_checked"`
-			Description      string
-			SuggestedComment string `json:"suggested_comment"`
+			Description      *string
+			SuggestedComment *string `json:"suggested_comment"`
 			Severity         *string
 		} `json:"issues"`
 	}
@@ -100,21 +100,24 @@ func parseValidation(data []byte) (stepResult, error) {
 			return stepResult{}, validationFormatError("%s.reason is missing", field)
 		case v.NotChecked == nil:
 			return stepResult{}, validationFormatError("%s.not_checked is missing", field)
-		case v.Severity != nil && !slices.Contains([]string{"Critical", "High", "Medium", "Low"}, *v.Severity):
-			return stepResult{}, validationFormatError("%s.severity %q is not Critical, High, Medium or Low", field, *v.Severity)
+		case v.Description == nil:
+			return stepResult{}, validationFormatError("%s.description is missing", field)
+		case v.SuggestedComment == nil:
+			return stepResult{}, validationFormatError("%s.suggested_comment is missing", field)
+		case v.Severity == nil:
+			return stepResult{}, validationFormatError("%s.severity is missing", field)
+		case !slices.Contains([]string{"", "Critical", "High", "Medium", "Low"}, *v.Severity):
+			return stepResult{}, validationFormatError("%s.severity %q is not empty, Critical, High, Medium or Low", field, *v.Severity)
 		}
-		vi := validatedIssue{ID: v.ID, Verdict: v.Verdict, Reason: cutRunes(*v.Reason, maxDescription), NotChecked: cutRunes(*v.NotChecked, maxDescription)}
-		if v.Severity != nil {
-			vi.Severity = *v.Severity
-		}
+		vi := validatedIssue{ID: v.ID, Verdict: v.Verdict, Reason: cutRunes(*v.Reason, maxDescription), NotChecked: cutRunes(*v.NotChecked, maxDescription), Severity: *v.Severity}
 		if v.Verdict != "invalid" {
-			if strings.TrimSpace(v.Description) == "" {
+			if strings.TrimSpace(*v.Description) == "" {
 				return stepResult{}, validationFormatError("%s.description is empty", field)
 			}
-			if strings.TrimSpace(v.SuggestedComment) == "" {
+			if strings.TrimSpace(*v.SuggestedComment) == "" {
 				return stepResult{}, validationFormatError("%s.suggested_comment is empty", field)
 			}
-			vi.Description, vi.SuggestedComment = cutRunes(v.Description, maxDescription), suggestedComment(v.SuggestedComment)
+			vi.Description, vi.SuggestedComment = cutRunes(*v.Description, maxDescription), suggestedComment(*v.SuggestedComment)
 		}
 		res.Validation = append(res.Validation, vi)
 	}

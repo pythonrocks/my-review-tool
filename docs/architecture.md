@@ -237,7 +237,7 @@ After reconciliation (whether it merged, was skipped or failed), a sixth agent s
 {"issues": [{"id": "f0", "verdict": "valid", "reason": "...", "description": "...", "suggested_comment": "...", "severity": "Medium", "not_checked": "..."}]}
 ```
 
-- **Checks.** `id`, `verdict` (`valid`, `invalid` or `unsure`), `reason` and `not_checked` are required; `severity` is optional and one of Critical, High, Medium or Low; no other fields are allowed. For `valid` and `unsure`, `description` and `suggested_comment` must not be blank; for `invalid` they are ignored. Every sent id appears exactly once and no other id does. Text is cut like a finding's. Any problem rejects the whole output with `agent output is not in the validation format: <first problem>`.
+- **Checks.** Every field is required (`id`, `verdict`, `reason`, `description`, `suggested_comment`, `severity`, `not_checked`), so the schema works with strict structured output; no other fields are allowed. `verdict` is `valid`, `invalid` or `unsure`. `severity` is `""` to keep the issue's severity, otherwise one of Critical, High, Medium or Low. For `valid` and `unsure`, `description` and `suggested_comment` must not be blank; for `invalid` they may be `""` and are ignored. Every sent id appears exactly once and no other id does. Text is cut like a finding's. Any problem rejects the whole output with `agent output is not in the validation format: <first problem>`.
 - **Fallback.** An agent error, a timeout, bad output or a rejected output never fails the review: it stays `done`, nothing is stored in `validation`, and `validation_note` is `Validating issues failed: <reason>. Issues are shown unvalidated.` A cancellation fails the run, as at reconciliation.
 
 ## Chat
