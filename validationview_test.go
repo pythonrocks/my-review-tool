@@ -188,16 +188,16 @@ func TestAllFindingsWithoutValidation(t *testing.T) {
 func TestValidatedSecurityInvalidKept(t *testing.T) {
 	h, _, j := pendingSetup(t)
 	withValidation(j)
-	j.Validation[5] = validatedIssue{ID: "f0", Verdict: "invalid", Reason: "false alarm", Description: "sec low, rewritten", SuggestedComment: "Sec?"}
+	j.Validation[5] = validatedIssue{ID: "f0", Verdict: "invalid", Reason: "false alarm"} // no rewrite, as the prompt asks for invalid
 	body := pageOf(t, h)
-	mustContain(t, rowOf(t, body, "f0"), `title="false alarm">Unsure</span>`, `<p class="muted">Unsure: false alarm</p>`, "\nSec?</textarea>")
+	mustContain(t, rowOf(t, body, "f0"), `title="false alarm">Unsure</span>`, `<p class="muted">Unsure: false alarm</p>`, "\nsec low</textarea>")
 	_, all := send(h, http.MethodGet, "/pr/a/b/3?view=all", nil)
 	mustContain(t, allSection(t, all), `verdict-invalid" title="false alarm">Invalid</span>`)
 
 	h, _, j = pendingSetup(t)
 	withGroups(t, j)
-	j.Validation = []validatedIssue{{ID: "g0", Verdict: "invalid", Reason: "group no", Description: "G.", SuggestedComment: "G?"}}
-	mustContain(t, rowOf(t, pageOf(t, h), "g0"), `title="group no">Unsure</span>`, "\nG?</textarea>")
+	j.Validation = []validatedIssue{{ID: "g0", Verdict: "invalid", Reason: "group no"}}
+	mustContain(t, rowOf(t, pageOf(t, h), "g0"), `title="group no">Unsure</span>`, "One root cause.", "\nValidate the input once.</textarea>")
 }
 
 // A security-review issue's revised severity is used only when it is higher; other issues take any revision.

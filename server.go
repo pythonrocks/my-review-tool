@@ -452,7 +452,8 @@ func validated(st jobStatus, it checkItem) (checkItem, bool) {
 	if v.Verdict == "invalid" {
 		return it, false
 	}
-	it.Text, it.Comment, it.Validation = v.Description, v.SuggestedComment, v
+	// an invalid security issue kept as unsure has no rewrite (the validator returns "" for invalid), as in risk.go
+	it.Text, it.Comment, it.Validation = cmp.Or(v.Description, it.Text), cmp.Or(v.SuggestedComment, it.Comment), v
 	return it, true
 }
 
