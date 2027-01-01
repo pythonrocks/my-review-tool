@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -87,7 +88,7 @@ func approveReasons(pr pullRequest, st jobStatus, known bool) []string {
 	case done && st.Recommendation == recHuman:
 		lines = append(lines, fmt.Sprintf("Human review required (risk %s).", st.Risk))
 		lines = append(lines, st.Rationale...)
-		for _, f := range aboveThreshold(st.Findings, st.Threshold) {
+		for _, f := range aboveThreshold(riskFindings(st), st.Threshold) {
 			at := f.File
 			if f.Line > 0 {
 				at += fmt.Sprintf(":%d", f.Line)
@@ -104,9 +105,68 @@ func confirmReasons(pr pullRequest, st jobStatus, known bool) []string {
 	reasons := approveReasons(pr, st, known)
 	if known && st.Status == statusDone && st.Recommendation == recHuman {
 		// approveReasons appends the human-review lines last; keep only the outdated line before them
-		reasons = reasons[:len(reasons)-1-len(st.Rationale)-len(aboveThreshold(st.Findings, st.Threshold))]
+		reasons = reasons[:len(reasons)-1-len(st.Rationale)-len(aboveThreshold(riskFindings(st), st.Threshold))]
 	}
 	return reasons
+}
+
+// riskFindings are the findings st's decision counts: st.Findings, or, when validation succeeded, one per issue
+// (validationItems: an ungrouped finding or a group) with its revised severity, invalid ones left out. Security
+// guard: an issue from security review is never left out or downgraded. invalid and regraded count the changes.
+func riskFindings(st jobStatus) []taggedFinding {
+	findings, _, _ := validatedFindings(st)
+	return findings
+}
+
+func validatedFindings(st jobStatus) (findings []taggedFinding, invalid, regraded int) {
+	if st.Validation == nil {
+		return st.Findings, 0, 0
+	}
+	verdicts := map[string]validatedIssue{}
+	for _, v := range st.Validation {
+		verdicts[v.ID] = v
+	}
+	for _, it := range validationItems(st) {
+		v := verdicts[it.ID]
+		security := slices.Contains(strings.Split(it.Step, ", "), "security review")
+		if v.Verdict == "invalid" && !security {
+			invalid++
+			continue
+		}
+		sev := it.Severity
+		if v.Severity != "" && v.Severity != sev && (!security || severityRank[v.Severity] < severityRank[sev]) {
+			sev = v.Severity
+			regraded++
+		}
+		findings = append(findings, taggedFinding{Step: it.Step, finding: finding{Severity: sev, File: it.File, Line: it.Line,
+			Description: cmp.Or(v.Description, it.Description)}})
+	}
+	return findings, invalid, regraded
+}
+
+// applyValidation recomputes st's recommendation, risk and rationale from riskFindings after validation
+// succeeded; areas are those decideRisk got. st.Points is kept: the p<i> ids and fromFinding depend on it.
+func applyValidation(st *jobStatus, areas []areaEntry) {
+	findings, invalid, regraded := validatedFindings(*st)
+	old := st.Risk
+	d := decideRisk(findings, areas, nil, st.Threshold, st.SensitiveAreas)
+	st.Recommendation, st.Risk, st.Rationale = d.Recommendation, d.Risk, d.Rationale
+	var parts []string
+	if invalid == 1 {
+		parts = append(parts, "1 issue invalid")
+	} else if invalid > 0 {
+		parts = append(parts, fmt.Sprintf("%d issues invalid", invalid))
+	}
+	if regraded > 0 {
+		parts = append(parts, fmt.Sprintf("%d re-graded", regraded))
+	}
+	if len(parts) == 0 {
+		return
+	}
+	if old != d.Risk {
+		parts = append(parts, fmt.Sprintf("risk %s → %s", old, d.Risk))
+	}
+	st.Rationale = append(st.Rationale, "Validation: "+strings.Join(parts, ", ")+".")
 }
 
 // decideRisk computes recommendation, risk, rationale and points of interest (URE-14 spec, "Decision").

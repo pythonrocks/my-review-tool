@@ -329,7 +329,7 @@ func runWorkflow(ctx context.Context, pr pullRequest, w workflow, earlier []earl
 		}
 	}
 	// Validation checks the issues (rows with a severity, groups merged) and stores its verdicts next to them;
-	// its failure leaves them unvalidated. This step changes neither the rows nor the decision.
+	// on success the decision is recomputed from them (applyValidation); its failure leaves them unvalidated and the decision as it was.
 	if issues := validationItems(st); w.validation != nil && len(issues) > 0 {
 		val := func(ctx context.Context, pr pullRequest, ws workspace) (stepResult, error) {
 			return w.validation(ctx, pr, ws, issues)
@@ -339,6 +339,7 @@ func runWorkflow(ctx context.Context, pr pullRequest, w workflow, earlier []earl
 		switch vm.Status {
 		case statusDone:
 			st.Validation = res.Validation
+			applyValidation(&st, areas)
 		case statusCancelled:
 			return fail("validation", vm.Error)
 		default:
