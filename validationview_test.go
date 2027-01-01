@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -179,4 +180,41 @@ func TestAllFindingsWithoutValidation(t *testing.T) {
 	if strings.Contains(list, "All findings") || all != list {
 		t.Errorf("view=all without validation differs from the list:\n%s", all)
 	}
+}
+
+// The security guard of the risk decision applies to the Validated rows: an invalid issue from security review
+// (f0, or the group g0 with f0 as a member) stays listed as unsure with the validator's reason; All findings
+// keeps the raw verdict.
+func TestValidatedSecurityInvalidKept(t *testing.T) {
+	h, _, j := pendingSetup(t)
+	withValidation(j)
+	j.Validation[5] = validatedIssue{ID: "f0", Verdict: "invalid", Reason: "false alarm", Description: "sec low, rewritten", SuggestedComment: "Sec?"}
+	body := pageOf(t, h)
+	mustContain(t, rowOf(t, body, "f0"), `title="false alarm">Unsure</span>`, `<p class="muted">Unsure: false alarm</p>`, "\nSec?</textarea>")
+	_, all := send(h, http.MethodGet, "/pr/a/b/3?view=all", nil)
+	mustContain(t, allSection(t, all), `verdict-invalid" title="false alarm">Invalid</span>`)
+
+	h, _, j = pendingSetup(t)
+	withGroups(t, j)
+	j.Validation = []validatedIssue{{ID: "g0", Verdict: "invalid", Reason: "group no", Description: "G.", SuggestedComment: "G?"}}
+	mustContain(t, rowOf(t, pageOf(t, h), "g0"), `title="group no">Unsure</span>`, "\nG?</textarea>")
+}
+
+// A security-review issue's revised severity is used only when it is higher; other issues take any revision.
+func TestValidatedSecuritySeverity(t *testing.T) {
+	for _, tc := range []struct{ orig, revised, want string }{{"High", "Low", "High"}, {"Low", "High", "High"}} {
+		h, _, j := pendingSetup(t)
+		withValidation(j)
+		j.Findings[0].Severity = tc.orig
+		j.Validation[5].Severity = tc.revised
+		f0 := rowOf(t, pageOf(t, h), "f0")
+		mustContain(t, f0, `<span class="badge sev-`+strings.ToLower(tc.want)+`">`+tc.want+`</span>`, "\nsec low</textarea>")
+		rf := riskFindings(j.jobStatus)
+		if i := slices.IndexFunc(rf, func(f taggedFinding) bool { return f.File == "z.go" }); i < 0 || rf[i].Severity != tc.want {
+			t.Errorf("%s → %s: risk counts %v, want %s", tc.orig, tc.revised, rf, tc.want)
+		}
+	}
+	h, _, j := pendingSetup(t)
+	withValidation(j)
+	mustContain(t, rowOf(t, pageOf(t, h), "f3"), `<span class="badge sev-low">Low</span>`) // code review: downgraded
 }

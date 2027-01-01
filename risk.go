@@ -118,6 +118,21 @@ func riskFindings(st jobStatus) []taggedFinding {
 	return findings
 }
 
+// guarded is verdict v of an issue from step (a group's steps joined by ", ") with severity sev, under the
+// security guard: an issue from security review is never invalid (it is unsure instead) and never downgraded.
+// It returns the verdict and the severity to use.
+func guarded(v validatedIssue, step, sev string) (string, string) {
+	security := slices.Contains(strings.Split(step, ", "), "security review")
+	verdict := v.Verdict
+	if verdict == "invalid" && security {
+		verdict = "unsure"
+	}
+	if v.Severity != "" && (!security || severityRank[v.Severity] < severityRank[sev]) {
+		sev = v.Severity
+	}
+	return verdict, sev
+}
+
 func validatedFindings(st jobStatus) (findings []taggedFinding, invalid, regraded int) {
 	if st.Validation == nil {
 		return st.Findings, 0, 0
@@ -128,14 +143,12 @@ func validatedFindings(st jobStatus) (findings []taggedFinding, invalid, regrade
 	}
 	for _, it := range validationItems(st) {
 		v := verdicts[it.ID]
-		security := slices.Contains(strings.Split(it.Step, ", "), "security review")
-		if v.Verdict == "invalid" && !security {
+		verdict, sev := guarded(v, it.Step, it.Severity)
+		if verdict == "invalid" {
 			invalid++
 			continue
 		}
-		sev := it.Severity
-		if v.Severity != "" && v.Severity != sev && (!security || severityRank[v.Severity] < severityRank[sev]) {
-			sev = v.Severity
+		if sev != it.Severity {
 			regraded++
 		}
 		findings = append(findings, taggedFinding{Step: it.Step, finding: finding{Severity: sev, File: it.File, Line: it.Line,

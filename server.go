@@ -436,18 +436,23 @@ func verdictOf(st jobStatus, id string) *validatedIssue {
 	return nil
 }
 
-// validated is the row it with st's verdict of it: the rewritten text and comment and the revised severity;
-// false for an invalid issue. A row without a verdict is unchanged.
+// validated is the row it with st's verdict of it under the security guard (guarded, as in the risk decision):
+// the rewritten text and comment and the revised severity; false for an invalid issue. A row without a verdict
+// is unchanged.
 func validated(st jobStatus, it checkItem) (checkItem, bool) {
 	v := verdictOf(st, it.ID)
 	if v == nil {
 		return it, true
 	}
+	step := it.Finding.Step
+	if it.Group != nil {
+		step = strings.Join(it.Group.Steps, ", ")
+	}
+	v.Verdict, it.Finding.Severity = guarded(*v, step, it.Finding.Severity)
 	if v.Verdict == "invalid" {
 		return it, false
 	}
 	it.Text, it.Comment, it.Validation = v.Description, v.SuggestedComment, v
-	it.Finding.Severity = cmp.Or(v.Severity, it.Finding.Severity)
 	return it, true
 }
 
