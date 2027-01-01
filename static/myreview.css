@@ -671,6 +671,9 @@ fieldset.choice-list { border: 0; padding: 0; margin: 0; min-width: 0; }
 .chat-item, .chat-about, .chat-q, .chat-a, .chat-metrics { margin: 0; overflow-wrap: anywhere; }
 .chat-turns { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--s6); }
 .chat-turns li { display: grid; gap: var(--s2); }
+/* the issue line heads its question, so it sits close above it */
+.chat-about { font-weight: 600; color: var(--text); border-left: 3px solid var(--accent); padding-left: var(--s3); }
+.chat-about + .chat-q { margin-top: calc(var(--s1) - var(--s2)); }
 .chat-q { font-weight: 600; white-space: pre-wrap; }
 .chat-a { white-space: pre-wrap; }
 .chat-form { display: grid; gap: var(--s3); margin-top: auto; }

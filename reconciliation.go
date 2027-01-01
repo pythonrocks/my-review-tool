@@ -49,6 +49,7 @@ type reconciliationItem struct {
 	Description      string   `json:"description"`
 	SuggestedComment string   `json:"suggested_comment"`
 	Tags             []string `json:"tags"`
+	No               int      `json:"-"` // the list number; not sent to the agent
 }
 
 type location struct {

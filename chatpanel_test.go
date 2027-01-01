@@ -292,3 +292,45 @@ echo '{"type":"thread.started","thread_id":"t-42"}'; echo $$ > $rec/pid; touch $
 		})
 	}
 }
+
+// Each turn shows its issue line, numbered, above the question; a turn without an item says "General question".
+func TestChatTurnIssueLine(t *testing.T) {
+	v := chatView{Repo: "o/r", Number: 7, Open: true, Turns: []chatTurn{
+		{Item: reconciliationItem{ID: "f1", No: 3, Title: "Missing nil check", File: "server.go", Line: 120}, Question: "Q1"},
+		{Question: "Q2"},
+		{Item: reconciliationItem{ID: "f2", No: 2, Title: "No file"}, Question: "Q3"},
+		{Item: reconciliationItem{ID: "f3", No: 4, Title: "<b>", File: "a<.go"}, Question: "Q4"},
+	}}
+	var b strings.Builder
+	if err := detailsTmpl.ExecuteTemplate(&b, "chat", v); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	prefix := `<p class="chat-about"><span class="visually-hidden">Question about </span>`
+	prev := -1
+	for _, c := range []struct{ about, q string }{
+		{"#3 Missing nil check · server.go:120", "Q1"},
+		{"General question", "Q2"},
+		{"#2 No file", "Q3"},
+		{"#4 &lt;b&gt; · a&lt;.go", "Q4"},
+	} {
+		a, q := strings.Index(out, prefix+c.about+"</p>"), strings.Index(out, `<p class="chat-q">`+c.q+"</p>")
+		if a < 0 || q < 0 || a > q || a < prev {
+			t.Errorf("issue line %q not directly before question %q in\n%s", c.about, c.q, out)
+		}
+		prev = q
+	}
+}
+
+// chatItems carries the list number, but the agent's JSON does not.
+func TestChatItemsNo(t *testing.T) {
+	items := chatItems(chatStatus())
+	for i, it := range items {
+		if it.No != i+1 {
+			t.Errorf("item %d (%s): No = %d, want %d", i, it.ID, it.No, i+1)
+		}
+	}
+	if out := chatQuestion(items[0], "q"); strings.Contains(out, `"No"`) {
+		t.Errorf("chatQuestion sends No: %s", out)
+	}
+}
