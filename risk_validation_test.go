@@ -84,6 +84,22 @@ func TestApplyValidationSecurityGroup(t *testing.T) {
 	}
 }
 
+// A sensitive area reported by risk assessment is unchanged by validation: with every issue invalid, human review is still required.
+func TestApplyValidationSensitiveArea(t *testing.T) {
+	areas := []areaEntry{{Area: "authentication", File: "auth.go", Line: 3, Reason: "login"}}
+	sensitive := []string{"authentication"}
+	findings := []taggedFinding{vf("code review", "High", "a.go"), vf("code review", "Low", "c.go")}
+	st := jobStatus{Status: statusDone, HeadSHA: "h", Threshold: "High", SensitiveAreas: sensitive, Findings: findings,
+		riskDecision: decideRisk(findings, areas, nil, "High", sensitive)}
+	st.Validation = []validatedIssue{verdict("f0", "invalid", ""), verdict("f1", "invalid", "")}
+	applyValidation(&st, areas)
+	want := []string{"Touches sensitive areas: authentication.", "Risk Medium: human review required.",
+		"Validation: 2 issues invalid, risk High → Medium."}
+	if st.Recommendation != recHuman || st.Risk != "Medium" || !slices.Equal(st.Rationale, want) {
+		t.Errorf("got %s, %s, %q", st.Recommendation, st.Risk, st.Rationale)
+	}
+}
+
 // approveReasons lists the findings the recomputed decision counts, and confirmReasons cuts exactly those lines.
 func TestApproveReasonsValidated(t *testing.T) {
 	st := valStatus(vf("code review", "High", "a.go"), vf("code review", "High", "b.go"))
