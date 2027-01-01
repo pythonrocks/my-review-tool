@@ -169,8 +169,10 @@ th:last-child, td:last-child { padding-right: var(--s6); }
 .pr-table td.pr a:hover { color: var(--accent-hover); }
 .num { font-family: var(--mono); font-size: 12px; font-weight: 400; color: var(--muted); margin-right: var(--s2); }
 .age { font-variant-numeric: tabular-nums; color: var(--muted); text-align: right; }
-.actions { text-align: right; }
+.actions { text-align: left; }
 .actions > * { vertical-align: middle; }
+/* same width for Run and Re-run, so rows line up */
+.actions button { min-width: 5.5em; justify-content: center; }
 .actions form { display: inline-block; margin-left: var(--s4); }
 td.empty { padding: var(--s12) var(--s6); color: var(--muted); white-space: normal; }
 
