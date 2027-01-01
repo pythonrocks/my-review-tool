@@ -97,7 +97,11 @@ func TestLoadConfigStepsDefault(t *testing.T) {
 	want.ArchitecturalReview = stepConfig{Agent: "claude", Prompt: architecturalReviewPrompt}
 	want.RiskAssessment = stepConfig{Agent: "claude", Prompt: riskPrompt}
 	want.Reconciliation = stepConfig{Agent: "claude", Prompt: reconciliationPrompt}
+	want.Validation = stepConfig{Agent: "claude", Prompt: validationPrompt}
 	want.Chat = chatConfig{Prompt: chatPrompt}
+	if !cfg.ValidateIssues {
+		t.Error("validate_issues is off by default")
+	}
 	if cfg.Steps != want {
 		t.Errorf("steps = %+v, want claude with the built-in prompts", cfg.Steps)
 	}

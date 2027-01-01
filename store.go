@@ -53,6 +53,9 @@ type savedResult struct {
 	// The reconciliation step's groups, or why it failed; absent in files saved before it existed.
 	Groups             []mergeGroup `json:"groups,omitempty"`
 	ReconciliationNote string       `json:"reconciliation_note,omitempty"`
+	// The validation step's verdicts, or why it failed; absent when it did not run and in files saved before it existed.
+	Validation     []validatedIssue `json:"validation,omitempty"`
+	ValidationNote string           `json:"validation_note,omitempty"`
 	// The latest run's metrics; absent in files saved before metrics existed.
 	Metrics *reviewMetrics `json:"metrics,omitempty"`
 	// Earlier items the reconciliation step found resolved; absent in files saved before it existed.
@@ -116,7 +119,8 @@ func (s resultStore) save(pr pullRequest, st jobStatus) {
 		Risk: st.Risk, Recommendation: st.Recommendation, Rationale: append([]string{}, st.Rationale...),
 		Points: append([]pointOfInterest{}, st.Points...), FinishedAt: time.Now().UTC().Format(time.RFC3339),
 		Threshold: st.Threshold, ThresholdSource: st.ThresholdSource, SensitiveAreas: append([]string{}, st.SensitiveAreas...),
-		SensitiveAreasSource: st.AreasSource, Groups: st.Groups, ReconciliationNote: st.ReconciliationNote, Metrics: st.Metrics, Resolved: st.Resolved}
+		SensitiveAreasSource: st.AreasSource, Groups: st.Groups, ReconciliationNote: st.ReconciliationNote,
+		Validation: st.Validation, ValidationNote: st.ValidationNote, Metrics: st.Metrics, Resolved: st.Resolved}
 	for _, f := range st.Findings {
 		r.Findings = append(r.Findings, savedFinding{Step: f.Step, Severity: f.Severity, File: f.File, Line: f.Line, Description: f.Description,
 			Title: f.Title, SuggestedComment: f.SuggestedComment, Tags: f.Tags, PostedURL: f.PostedURL})
@@ -190,6 +194,7 @@ func (s resultStore) load(pr pullRequest) (jobStatus, bool) {
 		st.riskDecision = riskDecision{Recommendation: r.Recommendation, Risk: r.Risk, Rationale: r.Rationale, Points: r.Points}
 		st.Threshold, st.ThresholdSource, st.SensitiveAreas, st.AreasSource = r.Threshold, r.ThresholdSource, r.SensitiveAreas, r.SensitiveAreasSource
 		st.Groups, st.ReconciliationNote, st.Resolved = r.Groups, r.ReconciliationNote, r.Resolved
+		st.Validation, st.ValidationNote = r.Validation, r.ValidationNote
 	}
 	for _, f := range r.Findings {
 		st.Findings = append(st.Findings, taggedFinding{f.Step, finding{Severity: f.Severity, File: f.File, Line: f.Line, Description: f.Description,

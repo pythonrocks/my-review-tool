@@ -134,8 +134,10 @@ func resultID(st jobStatus) string {
 		Status, HeadSHA, FailedStep, Reason string
 		Findings                            []taggedFinding
 		Points                              []pointOfInterest
-		Groups                              []mergeGroup `json:",omitempty"` // omitted when none, so older results keep their id
-	}{st.Status, st.HeadSHA, st.FailedStep, st.Reason, st.Findings, st.Points, st.Groups})
+		Groups                              []mergeGroup     `json:",omitempty"` // omitted when none, so older results keep their id
+		Validation                          []validatedIssue `json:",omitempty"`
+		ValidationNote                      string           `json:",omitempty"`
+	}{st.Status, st.HeadSHA, st.FailedStep, st.Reason, st.Findings, st.Points, st.Groups, st.Validation, st.ValidationNote})
 	if err != nil {
 		panic(err) // plain strings, ints and slices of them always marshal
 	}

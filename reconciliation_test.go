@@ -30,6 +30,7 @@ type reconFake struct {
 // findings and points, and the reconciliation step is rf.
 func reconWorkflow(t *testing.T, policyText string, code, sec []finding, points []pointOfInterest, rf *reconFake) workflow {
 	cfg := defaultConfig()
+	cfg.ValidateIssues = false // validation_test.go covers it
 	run := func(ctx context.Context, agent, input, _, _, step string, _ []string, _, model string, _ bool) (stepResult, error) {
 		switch step {
 		case "code-review":

@@ -242,6 +242,7 @@ func settingsForm(cfg config, agent string, repos ...string) url.Values {
 		"model_code_review": {cfg.Steps.CodeReview.Model}, "model_security_review": {cfg.Steps.SecurityReview.Model},
 		"model_risk_assessment": {cfg.Steps.RiskAssessment.Model},
 		"prompt_reconciliation": {cfg.Steps.Reconciliation.Prompt}, "model_reconciliation": {cfg.Steps.Reconciliation.Model},
+		"prompt_validation": {cfg.Steps.Validation.Prompt}, "model_validation": {cfg.Steps.Validation.Model},
 		"prompt_architectural_review": {cfg.Steps.ArchitecturalReview.Prompt}, "model_architectural_review": {cfg.Steps.ArchitecturalReview.Model},
 		"prompt_chat": {cfg.Steps.Chat.Prompt}}
 	if cfg.ShowDebug {
@@ -249,6 +250,9 @@ func settingsForm(cfg config, agent string, repos ...string) url.Values {
 	}
 	if cfg.AutoReview {
 		v.Set("auto_review", "1")
+	}
+	if cfg.ValidateIssues {
+		v.Set("validate_issues", "1")
 	}
 	if cfg.ShowOwnPRs {
 		v.Set("show_own_prs", "1")
@@ -290,10 +294,10 @@ func TestSettingsSaveFirstLaunch(t *testing.T) {
 	}
 	got, err := loadConfig(path)
 	if err != nil || len(got.Repositories) != 1 || got.Steps.CodeReview.Agent != "codex" || got.Steps.SecurityReview.Agent != "codex" || got.Steps.RiskAssessment.Agent != "codex" || got.Steps.Reconciliation.Agent != "codex" ||
-		got.Steps.ArchitecturalReview.Agent != "codex" {
+		got.Steps.ArchitecturalReview.Agent != "codex" || got.Steps.Validation.Agent != "codex" {
 		t.Errorf("saved %+v, %v", got, err)
 	}
-	if saved := readFile(t, path); !strings.Contains(saved, `"skills_dir": ""`) || strings.Count(saved, `"model": ""`) != 5 {
+	if saved := readFile(t, path); !strings.Contains(saved, `"skills_dir": ""`) || strings.Count(saved, `"model": ""`) != 6 {
 		t.Errorf("empty skills folder or models not written: %s", saved)
 	}
 	if len(applied) != 1 || h.get().Repositories[0] != "a/b" {

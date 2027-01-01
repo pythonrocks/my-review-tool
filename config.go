@@ -24,6 +24,7 @@ type config struct {
 		ArchitecturalReview stepConfig `json:"architectural_review"`
 		RiskAssessment      stepConfig `json:"risk_assessment"`
 		Reconciliation      stepConfig `json:"reconciliation"`
+		Validation          stepConfig `json:"validation"`
 		Chat                chatConfig `json:"chat"`
 	} `json:"steps"`
 	Skip []skipRule `json:"skip"`
@@ -33,6 +34,8 @@ type config struct {
 	ShowDebug    bool   `json:"show_debug"`   // the Debug page and the collection of JS errors
 	AutoReview   bool   `json:"auto_review"`  // false: PRs are reviewed only when the user clicks Run or Re-run
 	ShowOwnPRs   bool   `json:"show_own_prs"` // false: the user's own PRs are not on the dashboard and are reviewed only on demand
+	// ValidateIssues runs the validation step after reconciliation; true when absent.
+	ValidateIssues bool `json:"validate_issues"`
 	// CollectCommentStats shows the 👍/👎 usefulness marks on the "What to check" rows.
 	CollectCommentStats bool `json:"collect_comment_stats"`
 }
@@ -108,12 +111,13 @@ func loadConfig(path string) (config, error) {
 
 // defaultConfig is the config before the file is applied.
 func defaultConfig() config {
-	cfg := config{Concurrency: 2, QuietPeriod: duration{5 * time.Minute}, AutoReviewMaxAge: "168h", AutoReview: true}
+	cfg := config{Concurrency: 2, QuietPeriod: duration{5 * time.Minute}, AutoReviewMaxAge: "168h", AutoReview: true, ValidateIssues: true}
 	cfg.Steps.CodeReview = stepConfig{Agent: "claude", Prompt: codeReviewPrompt}
 	cfg.Steps.SecurityReview = stepConfig{Agent: "claude", Prompt: securityReviewPrompt}
 	cfg.Steps.ArchitecturalReview = stepConfig{Agent: "claude", Prompt: architecturalReviewPrompt}
 	cfg.Steps.RiskAssessment = stepConfig{Agent: "claude", Prompt: riskPrompt}
 	cfg.Steps.Reconciliation = stepConfig{Agent: "claude", Prompt: reconciliationPrompt}
+	cfg.Steps.Validation = stepConfig{Agent: "claude", Prompt: validationPrompt}
 	cfg.Steps.Chat = chatConfig{Prompt: chatPrompt}
 	return cfg
 }
@@ -121,7 +125,7 @@ func defaultConfig() config {
 // parseConfig validates data, the config file at path; readPrompt reads a prompt_file relative to path's dir.
 func parseConfig(path string, data []byte, readPrompt func(rel string) ([]byte, error)) (config, error) {
 	cfg := defaultConfig()
-	cfg.Steps.ArchitecturalReview.Agent, cfg.Steps.Reconciliation.Agent = "", "" // set below when the file leaves them out
+	cfg.Steps.ArchitecturalReview.Agent, cfg.Steps.Reconciliation.Agent, cfg.Steps.Validation.Agent = "", "", "" // set below when the file leaves them out
 	var err error
 	// loadPrompt sets *prompt to the content of steps.<name>.prompt_file, when set.
 	loadPrompt := func(name, file string, prompt *string) error {
@@ -139,11 +143,11 @@ func parseConfig(path string, data []byte, readPrompt func(rel string) ([]byte, 
 		return nil
 	}
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		cfg.Steps.ArchitecturalReview.Agent, cfg.Steps.Reconciliation.Agent = "claude", "claude"
+		cfg.Steps.ArchitecturalReview.Agent, cfg.Steps.Reconciliation.Agent, cfg.Steps.Validation.Agent = "claude", "claude", "claude"
 		return cfg, fmt.Errorf("config %s: %w", path, err)
 	}
 	s := &cfg.Steps
-	for _, sc := range []*stepConfig{&s.ArchitecturalReview, &s.Reconciliation} {
+	for _, sc := range []*stepConfig{&s.ArchitecturalReview, &s.Reconciliation, &s.Validation} {
 		if sc.Agent == "" {
 			// Follows the other steps when they share one agent, so a codex-only config stays codex-only.
 			sc.Agent = "claude"
@@ -188,7 +192,8 @@ func parseConfig(path string, data []byte, readPrompt func(rel string) ([]byte, 
 	}
 	for name, sc := range map[string]*stepConfig{"code_review": &cfg.Steps.CodeReview, "security_review": &cfg.Steps.SecurityReview,
 		"architectural_review": &cfg.Steps.ArchitecturalReview,
-		"risk_assessment":      &cfg.Steps.RiskAssessment, "reconciliation": &cfg.Steps.Reconciliation} {
+		"risk_assessment":      &cfg.Steps.RiskAssessment, "reconciliation": &cfg.Steps.Reconciliation,
+		"validation": &cfg.Steps.Validation} {
 		if sc.Agent != "claude" && sc.Agent != "codex" {
 			return cfg, fmt.Errorf("config %s: steps.%s.agent must be \"claude\" or \"codex\", got %q", path, name, sc.Agent)
 		}

@@ -40,6 +40,7 @@ type settingsData struct {
 	SkillsDir    string // skills_dir as written in the file
 	ShowDebug    bool
 	AutoReview   bool              // auto_review
+	Validate     bool              // validate_issues
 	ShowOwnPRs   bool              // show_own_prs
 	CommentStats bool              // collect_comment_stats
 	FieldErrors  map[string]string // a save error by form field name
@@ -47,23 +48,25 @@ type settingsData struct {
 
 // builtinPrompts are the embedded prompts by step key.
 var builtinPrompts = map[string]string{"code_review": codeReviewPrompt, "security_review": securityReviewPrompt,
-	"architectural_review": architecturalReviewPrompt, "risk_assessment": riskPrompt, "reconciliation": reconciliationPrompt, "chat": chatPrompt}
+	"architectural_review": architecturalReviewPrompt, "risk_assessment": riskPrompt, "reconciliation": reconciliationPrompt,
+	"validation": validationPrompt, "chat": chatPrompt}
 
 // settingsData shows the current config; agent, repos, skillsDir, and prompts and models (by step key) replace its
 // values when not nil, for a re-render of the user's input.
 func (h *configHolder) settingsData(first bool, agent *string, repos []string, prompts, models map[string]string, skillsDir *string) settingsData {
 	cfg := h.get()
 	s := cfg.Steps
-	d := settingsData{First: first, Tab: "code_review", Repos: cfg.Repositories, ConfigPath: h.path, SkillsDir: cfg.skillsDirRaw, ShowDebug: cfg.ShowDebug, AutoReview: cfg.AutoReview, ShowOwnPRs: cfg.ShowOwnPRs, CommentStats: cfg.CollectCommentStats, Steps: []settingsStep{
+	d := settingsData{First: first, Tab: "code_review", Repos: cfg.Repositories, ConfigPath: h.path, SkillsDir: cfg.skillsDirRaw, ShowDebug: cfg.ShowDebug, AutoReview: cfg.AutoReview, Validate: cfg.ValidateIssues, ShowOwnPRs: cfg.ShowOwnPRs, CommentStats: cfg.CollectCommentStats, Steps: []settingsStep{
 		{Key: "code_review", Label: "Code review", Agent: s.CodeReview.Agent, Prompt: s.CodeReview.Prompt, Model: s.CodeReview.Model},
 		{Key: "security_review", Label: "Security review", Agent: s.SecurityReview.Agent, Prompt: s.SecurityReview.Prompt, Model: s.SecurityReview.Model},
 		{Key: "architectural_review", Label: "Architectural review", Agent: s.ArchitecturalReview.Agent, Prompt: s.ArchitecturalReview.Prompt, Model: s.ArchitecturalReview.Model},
 		{Key: "risk_assessment", Label: "Risk assessment", Agent: s.RiskAssessment.Agent, Prompt: s.RiskAssessment.Prompt, Model: s.RiskAssessment.Model},
 		{Key: "reconciliation", Label: "Reconciliation", Agent: s.Reconciliation.Agent, Prompt: s.Reconciliation.Prompt, Model: s.Reconciliation.Model},
+		{Key: "validation", Label: "Validation", Agent: s.Validation.Agent, Prompt: s.Validation.Prompt, Model: s.Validation.Model},
 		{Key: "chat", Label: "Chat", Prompt: s.Chat.Prompt, PromptOnly: true},
 	}}
 	if a := s.CodeReview.Agent; a == s.SecurityReview.Agent && a == s.ArchitecturalReview.Agent && a == s.RiskAssessment.Agent &&
-		a == s.Reconciliation.Agent {
+		a == s.Reconciliation.Agent && a == s.Validation.Agent {
 		d.Agent = a
 	} else {
 		d.Mixed = true
@@ -196,9 +199,11 @@ func registerSettings(mux *http.ServeMux, ch *configHolder) {
 			CodeReviewModel: r.PostFormValue("model_code_review"), SecurityReviewModel: r.PostFormValue("model_security_review"),
 			RiskAssessmentModel: r.PostFormValue("model_risk_assessment"),
 			Reconciliation:      r.PostFormValue("prompt_reconciliation"), ReconciliationModel: r.PostFormValue("model_reconciliation"),
+			Validation: r.PostFormValue("prompt_validation"), ValidationModel: r.PostFormValue("model_validation"),
 			ArchitecturalReview: r.PostFormValue("prompt_architectural_review"), ArchitecturalReviewModel: r.PostFormValue("model_architectural_review"),
 			Chat: r.PostFormValue("prompt_chat"), ShowDebug: r.PostFormValue("show_debug") == "1",
 			AutoReview:          r.PostFormValue("auto_review") == "1",
+			ValidateIssues:      r.PostFormValue("validate_issues") == "1",
 			ShowOwnPRs:          r.PostFormValue("show_own_prs") == "1",
 			CollectCommentStats: r.PostFormValue("collect_comment_stats") == "1"}
 		_, err := ch.saveAndApply(r.Context(), in)
@@ -214,11 +219,11 @@ func registerSettings(mux *http.ServeMux, ch *configHolder) {
 		}
 		d := ch.settingsData(r.PostFormValue("first") == "1", &agent, repos,
 			map[string]string{"code_review": in.CodeReview, "security_review": in.SecurityReview, "architectural_review": in.ArchitecturalReview,
-				"risk_assessment": in.RiskAssessment, "reconciliation": in.Reconciliation, "chat": in.Chat},
+				"risk_assessment": in.RiskAssessment, "reconciliation": in.Reconciliation, "validation": in.Validation, "chat": in.Chat},
 			map[string]string{"code_review": in.CodeReviewModel, "security_review": in.SecurityReviewModel, "architectural_review": in.ArchitecturalReviewModel,
-				"risk_assessment": in.RiskAssessmentModel, "reconciliation": in.ReconciliationModel},
+				"risk_assessment": in.RiskAssessmentModel, "reconciliation": in.ReconciliationModel, "validation": in.ValidationModel},
 			&in.SkillsDir)
-		d.ShowDebug, d.AutoReview, d.ShowOwnPRs, d.CommentStats = in.ShowDebug, in.AutoReview, in.ShowOwnPRs, in.CollectCommentStats
+		d.ShowDebug, d.AutoReview, d.Validate, d.ShowOwnPRs, d.CommentStats = in.ShowDebug, in.AutoReview, in.ValidateIssues, in.ShowOwnPRs, in.CollectCommentStats
 		d.Error = err.Error()
 		var fe fieldError
 		if errors.As(err, &fe) {

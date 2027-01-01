@@ -202,7 +202,7 @@ func stepModel(agent, model string) string {
 // runAgent runs agent ("claude" or "codex") on input in dir, the checkout, and returns its validated output.
 // tmp is the per-run temp dir; step is a filename-safe step name, so steps can share tmp.
 // The "code-review" step gets the schema with a summary, "risk-assessment" the risk schema and parser,
-// "reconciliation" the reconciliation schema and parser, every other step the plain findings schema. areas are the sensitive area names risk assessment may report.
+// "reconciliation" the reconciliation schema and parser, "validation" the validation schema and parser, every other step the plain findings schema. areas are the sensitive area names risk assessment may report.
 // skillsDir, when set, is copied into a per-step plugin under tmp so claude can use its skills.
 // model is the step's configured model; stepModel gives the one passed to the CLI.
 // watchSkills (show_debug) makes a claude run with skillsDir read stream-json and report its Skill calls.
@@ -219,6 +219,8 @@ func runAgent(ctx context.Context, agent, input, dir, tmp, step string, areas []
 	case "reconciliation":
 		schema, schemaName, badOutput = reconciliationSchema, "reconciliation.schema.json", reconciliationFormatError
 		parse = func(data []byte) (stepResult, error) { return parseReconciliation(data, dir) }
+	case "validation":
+		schema, schemaName, badOutput, parse = validationSchema, "validation.schema.json", validationFormatError, func(data []byte) (stepResult, error) { return parseValidation(data) }
 	}
 	var u *agentUsage // nil until the agent's final report is read
 	var skills []skillCall

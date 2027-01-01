@@ -49,8 +49,9 @@ func unchanged(cfg config) settingsInput {
 		SecurityReview: cfg.Steps.SecurityReview.Prompt, RiskAssessment: cfg.Steps.RiskAssessment.Prompt, SkillsDir: cfg.skillsDirRaw,
 		CodeReviewModel: cfg.Steps.CodeReview.Model, SecurityReviewModel: cfg.Steps.SecurityReview.Model, RiskAssessmentModel: cfg.Steps.RiskAssessment.Model,
 		Reconciliation: cfg.Steps.Reconciliation.Prompt, ReconciliationModel: cfg.Steps.Reconciliation.Model,
+		Validation: cfg.Steps.Validation.Prompt, ValidationModel: cfg.Steps.Validation.Model,
 		ArchitecturalReview: cfg.Steps.ArchitecturalReview.Prompt, ArchitecturalReviewModel: cfg.Steps.ArchitecturalReview.Model,
-		Chat: cfg.Steps.Chat.Prompt, ShowDebug: cfg.ShowDebug, AutoReview: cfg.AutoReview, ShowOwnPRs: cfg.ShowOwnPRs, CollectCommentStats: cfg.CollectCommentStats}
+		Chat: cfg.Steps.Chat.Prompt, ShowDebug: cfg.ShowDebug, AutoReview: cfg.AutoReview, ValidateIssues: cfg.ValidateIssues, ShowOwnPRs: cfg.ShowOwnPRs, CollectCommentStats: cfg.CollectCommentStats}
 }
 
 func decodeJSON(t *testing.T, b []byte) any {
@@ -91,6 +92,7 @@ const handEdited = `{
     "auto_review_max_age": "24h",
     "show_debug": true,
     "auto_review": true,
+    "validate_issues": true,
     "show_own_prs": true,
     "collect_comment_stats": true,
     "skip": [{"label": "^wip$"}, {"author": "bot"}],
@@ -102,6 +104,7 @@ const handEdited = `{
         "architectural_review": {"agent": "claude", "prompt_file": "", "model": ""},
         "risk_assessment": {"agent": "claude", "prompt_file": "", "model": ""},
         "reconciliation": {"agent": "claude", "prompt_file": "", "model": ""},
+        "validation": {"agent": "claude", "prompt_file": "", "model": ""},
         "chat": {"prompt_file": ""},
         "future_step": {"agent": "claude"}
     }
