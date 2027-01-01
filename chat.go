@@ -87,7 +87,7 @@ func chatItems(st jobStatus) []reconciliationItem {
 			step = strings.Join(it.Group.Steps, ", ")
 		}
 		items = append(items, reconciliationItem{ID: it.ID, Step: step, Severity: it.Finding.Severity, File: it.File, Line: it.Line,
-			Title: it.Title, Description: it.Text, SuggestedComment: it.Comment, Tags: append([]string{}, it.Finding.Tags...)})
+			Title: it.Title, Description: it.Text, SuggestedComment: it.Comment, No: it.No, Tags: append([]string{}, it.Finding.Tags...)})
 	}
 	return items
 }

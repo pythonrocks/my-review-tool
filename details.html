@@ -344,7 +344,7 @@ under it; the first line of a range carries the label. */}}
 <div class="chat-head"><h2 id="chat-title">Ask the AI reviewer</h2><button type="button" class="link-btn" data-chat-close aria-label="Close the chat">✕</button></div>
 {{if .Item.ID}}<p class="chat-item"><strong>{{.Item.Title}}</strong>{{if .Item.File}} <span class="muted">{{.Item.File}}{{if .Item.Line}}:{{.Item.Line}}{{end}}</span>{{end}}</p>
 {{end}}<ol class="chat-turns">
-{{range .Turns}}<li>{{if .NewChat}}<p class="alert alert-info"><span>New review results: a new chat was started</span></p>{{end}}<p class="chat-about muted">{{.Item.Title}}{{if .Item.File}} · {{.Item.File}}{{if .Item.Line}}:{{.Item.Line}}{{end}}{{end}}</p>
+{{range .Turns}}<li>{{if .NewChat}}<p class="alert alert-info"><span>New review results: a new chat was started</span></p>{{end}}<p class="chat-about"><span class="visually-hidden">Question about </span>{{with .Item}}{{if .ID}}{{if .No}}#{{.No}} {{end}}{{.Title}}{{if .File}} · {{.File}}{{if .Line}}:{{.Line}}{{end}}{{end}}{{else}}General question{{end}}{{end}}</p>
 <p class="chat-q">{{.Question}}</p>
 {{if .Pending}}<p class="muted">Thinking…</p>{{else if .Error}}<p class="alert alert-error"><span>{{.Error}}</span></p>{{else}}<p class="chat-a">{{.Answer}}</p>
 <p class="chat-metrics muted">{{chatMetrics .}}</p>{{end}}</li>
