@@ -116,7 +116,7 @@ func TestDetailsGroups(t *testing.T) {
 		t.Errorf("%d rows, want %d:\n%s", n, len(ids), body)
 	}
 	for i, id := range ids {
-		mustContain(t, rowOf(t, body, id), `<span class="point-no">`+string(rune('1'+i))+`</span>`)
+		mustContain(t, rowOf(t, body, id), `<span class="point-no">#`+string(rune('1'+i))+`</span>`)
 	}
 	g0 := rowOf(t, body, "g0")
 	mustContain(t, g0,

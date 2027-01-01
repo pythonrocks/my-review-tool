@@ -94,11 +94,11 @@ func TestDiffView(t *testing.T) {
 		`<a href="#file-3" title="img.png"><span class="fname">img.png</span></a>`,
 		`<label class="confirm"><input type="checkbox" id="files-with-points"> Files with points only</label>`,
 		// points index
-		`<a href="#d-f4"><span class="point-no">1</span> <span class="point-title">Crit title</span><span class="review-mark" data-review-mark="f4"></span></a>`,
-		`<a href="#d-f5"><span class="point-no">2</span> <span class="point-title">a9</span><span class="review-mark" data-review-mark="f5"></span></a>`,
-		`<a href="#d-f3"><span class="point-no">3</span> <span class="point-title">b3</span><span class="review-mark" data-review-mark="f3"></span></a>`,
-		`<a href="#d-f1"><span class="point-no">5</span> <span class="point-title">whole file</span><span class="review-mark" data-review-mark="f1"></span></a>`,
-		`<a href="#d-f0"><span class="point-no">6</span> <span class="point-title">sec low</span><span class="review-mark" data-review-mark="f0"></span></a>`,
+		`<a href="#d-f4"><span class="point-no">#1</span> <span class="point-title">Crit title</span><span class="review-mark" data-review-mark="f4"></span></a>`,
+		`<a href="#d-f5"><span class="point-no">#2</span> <span class="point-title">a9</span><span class="review-mark" data-review-mark="f5"></span></a>`,
+		`<a href="#d-f3"><span class="point-no">#3</span> <span class="point-title">b3</span><span class="review-mark" data-review-mark="f3"></span></a>`,
+		`<a href="#d-f1"><span class="point-no">#5</span> <span class="point-title">whole file</span><span class="review-mark" data-review-mark="f1"></span></a>`,
+		`<a href="#d-f0"><span class="point-no">#6</span> <span class="point-title">sec low</span><span class="review-mark" data-review-mark="f0"></span></a>`,
 		// points not on a diff line: the removed b.go's at its head, z.go's (not in the PR) in Other files: line 0 as a
 		// block, line 1 on its line with lines 2..4 after it
 		`<span class="muted file-status">removed</span></div>
@@ -119,7 +119,7 @@ func TestDiffView(t *testing.T) {
 </div></div>
 </div>
 </section>`,
-		`<a href="#d-p2"><span class="point-no">8</span> <span class="point-title">First point</span><span class="review-mark" data-review-mark="p2"></span></a>`,
+		`<a href="#d-p2"><span class="point-no">#8</span> <span class="point-title">First point</span><span class="review-mark" data-review-mark="p2"></span></a>`,
 		// headers
 		`<span class="path">a.go</span><span class="stat-add">+1</span><span class="stat-del">−0</span><span class="muted file-status">modified</span>`,
 		`<span class="path">old/x.go → dir/a b#?%.go</span>`,
@@ -132,12 +132,12 @@ func TestDiffView(t *testing.T) {
 		// marker on new line 9 (old 8) with its inline block
 		`<div class="dl"><span class="dl-num">8</span><a class="dl-num" href="#" title="Comment on line 9" hx-get="/pr/a/b/3/diff/comment-form?path=a.go&line=9" hx-trigger="click once" hx-target="closest .dl" hx-swap="afterend">9</a><span class="dl-mark"><a class="mark" href="#d-f5" title="Point 2: a9">2<span class="review-mark" data-review-mark="f5"></span></a></span><span class="dl-sign"></span><span class="dl-code">c9</span></div>
 <div class="inline point" id="d-f5"><input type="checkbox" class="point-check" id="chk-f5"`,
-		`<details hx-get="/pr/a/b/3/points/f5?view=diff" hx-trigger="toggle once" hx-target="find .point-body" hx-swap="outerHTML"><summary class="point-toggle"><span class="point-no">2</span>`,
+		`<details hx-get="/pr/a/b/3/points/f5?view=diff" hx-trigger="toggle once" hx-target="find .point-body" hx-swap="outerHTML"><summary class="point-toggle"><span class="point-no">#2</span>`,
 		// two items on the renamed file's line 7
 		`<span class="dl-mark"><a class="mark" href="#d-f4" title="Point 1: Crit title">1<span class="review-mark" data-review-mark="f4"></span></a><a class="mark" href="#d-p2" title="Point 8: First point">8<span class="review-mark" data-review-mark="p2"></span></a></span>`,
 		`<div class="inline point" id="d-f4">`, `<div class="inline point" id="d-p2">`,
-		`<span class="point-no">1</span><span class="point-kind"><span class="badge sev-critical">Critical</span><span class="badge plain tag">security</span><span class="badge plain tag">bug</span></span>`,
-		`<span class="point-no">8</span><span class="point-kind"><span class="badge plain kind-point">Point</span></span>`,
+		`<span class="point-no">#1</span><span class="point-kind"><span class="badge sev-critical">Critical</span><span class="badge plain tag">security</span><span class="badge plain tag">bug</span></span>`,
+		`<span class="point-no">#8</span><span class="point-kind"><span class="badge plain kind-point">Point</span></span>`,
 		`hx-get="/pr/a/b/3/diff/comment-form?path=dir%2Fa&#43;b%23%3F%25.go&line=7"`,
 		// gaps: leading, middle, trailing; none for the added and removed files
 		`<div class="dl-gap"><button class="link-btn" type="button" hx-get="/pr/a/b/3/diff/expand?path=a.go&from=1&to=4" hx-target="closest .dl-gap" hx-swap="outerHTML">↕ Expand</button></div>`,
@@ -356,7 +356,7 @@ func TestDiffReviewMark(t *testing.T) {
 		}
 	}
 	mustContain(t, diff, `title="Point 2: a9">2<span class="review-mark" `+mark("f5", "Comment in review")+`</a>`,
-		`<a href="#d-f1"><span class="point-no">5</span> <span class="point-title">whole file</span><span class="review-mark" `+mark("f1", "Comment in review"))
+		`<a href="#d-f1"><span class="point-no">#5</span> <span class="point-title">whole file</span><span class="review-mark" `+mark("f1", "Comment in review"))
 	mustContain(t, diff, `id="state-p2" hx-swap-oob="true">Edited<`, `id="state-f4" hx-swap-oob="true">Suggestion<`)
 	if n := strings.Count(diff, "💬</span>"); n != 8 { // the chat icons are 💬</button>
 		t.Errorf("%d marks in the diff, want 8", n)
@@ -587,7 +587,7 @@ func TestDiffUnchanged(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("diff = %d", code)
 	}
-	m := regexp.MustCompile(`<a href="#d-(\w+)"><span class="point-no">\d+</span> <span class="point-title">a15</span>`).FindStringSubmatch(body)
+	m := regexp.MustCompile(`<a href="#d-(\w+)"><span class="point-no">#\d+</span> <span class="point-title">a15</span>`).FindStringSubmatch(body)
 	if m == nil {
 		t.Fatal("a15 not in the points index")
 	}
