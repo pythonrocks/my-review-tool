@@ -85,11 +85,13 @@
 </section>
 {{end}}<nav class="view-tabs">
 <a href="?view=list"{{if eq .View "list"}} aria-current="page"{{end}}>What to check <span class="pill pill-quiet">{{len .Items}}</span></a>
-<a href="?view=diff"{{if eq .View "diff"}} aria-current="page"{{end}}>Diff</a>
+{{with .All}}<a href="?view=all"{{if eq $.View "all"}} aria-current="page"{{end}}>All findings <span class="pill pill-quiet">{{len .}}</span></a>
+{{end}}<a href="?view=diff"{{if eq .View "diff"}} aria-current="page"{{end}}>Diff</a>
 <a href="?view=conversations"{{if eq .View "conversations"}} aria-current="page"{{end}}>Conversations{{with .TabOpen}} <span class="pill pill-quiet">{{.}}</span>{{end}}</a>
 </nav>
 {{if eq .View "diff"}}{{template "diff" .}}
 {{else if eq .View "conversations"}}{{template "conversations" .}}
+{{else if eq .View "all"}}{{template "all-findings" .}}
 {{else if eq .Review.Status "done"}}<section class="context clamped">
 <h2>Context</h2>
 {{with .Review.Summary}}<pre class="text">{{.}}</pre>
@@ -99,6 +101,7 @@
 <p class="policy muted">Severity threshold {{.Review.Threshold}} ({{.Review.ThresholdSource}}) · Sensitive areas: {{with .Review.SensitiveAreas}}{{join . ", "}}{{else}}none{{end}} ({{.Review.AreasSource}})</p>
 {{template "run-metrics" .Review.Metrics}}{{with .ThreadsHead}}<p class="alert alert-info"><span>GitHub discussions are shown when the review is of the current head (<code class="sha">{{short .}}</code>).</span></p>
 {{end}}{{with .Review.ReconciliationNote}}<p class="muted">{{.}}</p>
+{{end}}{{with .Review.ValidationNote}}<p class="muted">{{.}}</p>
 {{end}}{{if not .Items}}<p>Nothing to check: no findings and no points of interest.</p>
 {{end}}{{if or .Items .Comments}}<section class="panel flush">
 <h2 class="visually-hidden">What to check</h2>
@@ -143,7 +146,9 @@
 {{end}}{{end}}
 {{define "point-body"}}<div class="point-body">
 <div class="point-tools">{{with .Group}}<span class="muted">{{join .Steps ", "}}</span>{{else}}{{with .Finding.Step}}<span class="muted">{{recLabel .}}</span>{{end}}{{end}}<span class="tip"><button type="button" class="tip-btn" aria-label="Issue description" aria-describedby="tip-i-{{.ID}}">ⓘ</button><span role="tooltip" tabindex="0" id="tip-i-{{.ID}}">{{.Text}}</span></span>{{if not .Draft.PostedURL}}<span class="tip"><button type="button" class="tip-btn" data-restore="ta-{{.ID}}" aria-label="Restore the AI reviewer's comment" aria-describedby="tip-r-{{.ID}}">↺</button><span role="tooltip" tabindex="0" id="tip-r-{{.ID}}">{{.Comment}}</span></span>{{end}}{{if .Stats}}{{template "useful-marks" .}}{{end}}<span class="tip"><button type="button" class="tip-btn" hx-get="/pr/{{.Report.Repo}}/{{.Report.Number}}/chat?item={{.ID}}" hx-target="#chat-panel" hx-swap="outerHTML" aria-label="Ask the AI reviewer about this item" aria-describedby="tip-c-{{.ID}}">💬</button><span role="tooltip" id="tip-c-{{.ID}}">Ask the AI reviewer about this item</span></span></div>
-{{with .Group}}{{with .Locations}}<p class="muted">Also at: {{range $i, $l := .}}{{if $i}}, {{end}}{{$l.File}}{{if $l.Line}}:{{$l.Line}}{{end}}{{end}}</p>
+{{with .Validation}}{{if eq .Verdict "unsure"}}<p class="muted">Unsure: {{.Reason}}</p>
+{{end}}{{with .NotChecked}}<p class="muted not-checked">Not checked: {{.}}</p>
+{{end}}{{end}}{{with .Group}}{{with .Locations}}<p class="muted">Also at: {{range $i, $l := .}}{{if $i}}, {{end}}{{$l.File}}{{if $l.Line}}:{{$l.Line}}{{end}}{{end}}</p>
 {{end}}{{end}}{{with .Merged}}<details class="merged"><summary>Merged from {{len .}} items</summary><ul>
 {{range .}}<li><span class="muted">{{recLabel (or .Finding.Step "risk assessment")}}</span> {{with .Finding.Severity}}<span class="badge sev-{{lower .}}">{{.}}</span>{{else}}<span class="badge plain kind-point">Point</span>{{end}} <span class="loc">{{.File}}{{if .Line}}:{{.Line}}{{end}}</span> <strong>{{.Title}}</strong><p>{{.Text}}</p></li>
 {{end}}</ul></details>
@@ -180,7 +185,7 @@
 {{define "comment-added"}}{{template "line-comment" .Item}}{{template "submit-count" .Details}}{{end}}
 {{define "inline-error"}}<div class="inline"><p class="alert alert-error" role="alert"><span>{{.}}</span></p></div>
 {{end}}
-{{define "point-summary"}}<summary class="point-toggle"><span class="point-no">#{{.No}}</span><span class="point-kind">{{with .Finding.Severity}}<span class="badge sev-{{lower .}}">{{.}}</span>{{range $.Finding.Tags}}<span class="badge plain tag">{{.}}</span>{{end}}{{else}}<span class="badge plain kind-point">Point</span>{{end}}</span><span class="point-title" title="{{.Title}}">{{.Title}}</span><span class="point-loc" title="{{.File}}{{if .Line}}:{{.Line}}{{end}}"><span>{{.File}}</span>{{if .Line}}<span>:{{.Line}}</span>{{end}}</span>{{if .OutsideDiff}}<span class="badge plain" title="GitHub cannot post this comment inline on a line outside the pull request's diff, so it goes into the review body.">outside diff</span>{{end}}<span class="point-meta">{{template "thread-mark" .}}{{template "review-mark" .}}{{template "state" .}}</span><span class="chev"></span></summary>{{end}}
+{{define "point-summary"}}<summary class="point-toggle"><span class="point-no">#{{.No}}</span><span class="point-kind">{{with .Finding.Severity}}<span class="badge sev-{{lower .}}">{{.}}</span>{{range $.Finding.Tags}}<span class="badge plain tag">{{.}}</span>{{end}}{{else}}<span class="badge plain kind-point">Point</span>{{end}}{{with .Validation}}{{if eq .Verdict "unsure"}}{{template "verdict" .}}{{end}}{{end}}</span><span class="point-title" title="{{.Title}}">{{.Title}}</span><span class="point-loc" title="{{.File}}{{if .Line}}:{{.Line}}{{end}}"><span>{{.File}}</span>{{if .Line}}<span>:{{.Line}}</span>{{end}}</span>{{if .OutsideDiff}}<span class="badge plain" title="GitHub cannot post this comment inline on a line outside the pull request's diff, so it goes into the review body.">outside diff</span>{{end}}<span class="point-meta">{{template "thread-mark" .}}{{template "review-mark" .}}{{template "state" .}}</span><span class="chev"></span></summary>{{end}}
 {{define "thread-mark"}}{{with .OpenComments}}<span class="thread-mark" title="Open conversation on this line">{{.}}</span>{{end}}{{end}}
 {{define "threads"}}{{range .}}{{template "thread-entry" .}}{{end}}{{end}}
 {{define "thread-entry"}}{{if .T.Resolved}}<details class="resolved-thread"{{if .Focus}} open{{end}}><summary>Resolved conversation</summary>
@@ -360,4 +365,15 @@ under it; the first line of a range carries the label. */}}
 <div class="chat-actions"><button>Ask</button></div>
 </form>
 </aside>
+{{end}}{{define "verdict"}}<span class="badge plain verdict verdict-{{.Verdict}}" title="{{.Reason}}">{{if eq .Verdict "valid"}}Valid{{else if eq .Verdict "invalid"}}Invalid{{else}}Unsure{{end}}</span>{{end}}{{define "all-findings"}}<section class="panel flush">
+<h2 class="visually-hidden">All findings</h2>
+<ul class="points">
+{{range .All}}<li class="point all-item" id="all-{{.ID}}"><details><summary class="point-toggle"><span class="point-no"></span><span class="point-kind">{{with .Finding.Severity}}<span class="badge sev-{{lower .}}">{{.}}</span>{{else}}<span class="badge plain kind-point">Point</span>{{end}}{{with .Validation}}{{template "verdict" .}}{{end}}</span><span class="point-title" title="{{.Title}}">{{.Title}}</span><span class="point-loc" title="{{.File}}{{if .Line}}:{{.Line}}{{end}}"><span>{{.File}}</span>{{if .Line}}<span>:{{.Line}}</span>{{end}}</span><span class="chev"></span></summary>
+<div class="point-body">
+<p class="muted">{{recLabel (or .Finding.Step "risk assessment")}}</p>
+<p>{{.Text}}</p>
+{{with .Validation}}<p class="muted">{{template "verdict" .}} {{.Reason}}</p>
+{{end}}</div></details></li>
+{{end}}</ul>
+</section>
 {{end}}

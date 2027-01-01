@@ -734,3 +734,8 @@ fieldset.choice-list { border: 0; padding: 0; margin: 0; min-width: 0; }
 .stack-members { margin: 0; padding-left: 20px; }
 .stack-members li { margin: var(--s1) 0; }
 .stack-members li.current > a { font-weight: 600; }
+
+/* validation verdicts */
+.verdict-valid { --b-bg: var(--green-bg); --b-fg: var(--green-fg); }
+.verdict-unsure { --b-bg: var(--amber-bg); --b-fg: var(--amber-fg); }
+.verdict-invalid { text-decoration: line-through; }
